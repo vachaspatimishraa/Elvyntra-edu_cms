@@ -25,8 +25,8 @@ const fallbackBrand: BrandGeneratedConfig = {
   companyName: 'Elvyntra',
   showPoweredBy: true,
   poweredByText: 'Powered by Elvyntra',
-  primaryColor: '#1E40AF',
-  accentColor: '#0EA5E9',
+  primaryColor: '#15803D',
+  accentColor: '#22C55E',
   defaultOrgCode: '',
   supportEmail: 'support@elvyntra.com',
 };

@@ -225,7 +225,7 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                   trailingWidgets: [
                     if (balance > 0)
                       Text('Due ${formatCurrency(balance)}',
-                          style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w700)),
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w700)),
                     StatusBadge('${s['status']}'),
                     if (canManage) ...[
                       IconButton(
@@ -242,7 +242,7 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                       ),
                       IconButton(
                         tooltip: 'Delete Student',
-                        icon: const Icon(Icons.delete_outline, size: 19, color: Color(0xFFB91C1C)),
+                        icon: Icon(Icons.delete_outline, size: 19, color: Theme.of(context).colorScheme.onSurface),
                         onPressed: () => StudentDialogs.confirmAndDeleteStudent(
                           context: context,
                           ref: ref,

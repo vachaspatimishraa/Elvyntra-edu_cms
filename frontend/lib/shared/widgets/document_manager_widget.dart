@@ -326,7 +326,7 @@ class _DocumentManagerWidgetState extends ConsumerState<DocumentManagerWidget> {
                     IconButton(
                       tooltip: 'Reject',
                       onPressed: () => _verify(d['id'].toString(), 'rejected'),
-                      icon: const Icon(Icons.cancel_outlined, color: Color(0xFFB91C1C)),
+                      icon: Icon(Icons.cancel_outlined, color: Theme.of(context).colorScheme.onSurface),
                     ),
                   if (widget.canVerify)
                     IconButton(

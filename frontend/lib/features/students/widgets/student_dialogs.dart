@@ -432,7 +432,7 @@ class StudentDialogs {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface, foregroundColor: Theme.of(context).colorScheme.surface),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
@@ -540,7 +540,7 @@ class StudentDialogs {
                             label: const Text('Edit Details'),
                           ),
                           OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB91C1C)),
+                            style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
                             onPressed: () async {
                               final deleted = await confirmAndDeleteStudent(
                                 context: context,

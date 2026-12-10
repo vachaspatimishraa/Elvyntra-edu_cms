@@ -8,6 +8,7 @@ import '../../features/attendance/attendance_screen.dart';
 import '../../features/auth/login_screen.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/employees/employees_screen.dart';
+import '../../features/exams/exams_screen.dart';
 import '../../features/fees/fees_screen.dart';
 import '../../features/hr/hr_screen.dart';
 import '../../features/organizations/organizations_screen.dart';
@@ -36,6 +37,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (loc.startsWith('/leads') && !user.canViewLeads) return '/dashboard';
       if (loc.startsWith('/admissions') && !user.canViewAdmissions) return '/dashboard';
       if (loc.startsWith('/academics') && !user.canViewAcademics) return '/dashboard';
+      if (loc.startsWith('/exams') && !user.canViewExams) return '/dashboard';
       if (loc.startsWith('/students') && !user.canViewStudents) return '/dashboard';
       if (loc.startsWith('/employees') && !user.canViewEmployees) return '/dashboard';
       if (loc.startsWith('/attendance') && !user.canViewAttendance) return '/dashboard';
@@ -55,6 +57,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/leads', builder: (_, _) => const LeadsScreen()),
           GoRoute(path: '/admissions', builder: (_, _) => const AdmissionsScreen()),
           GoRoute(path: '/academics', builder: (_, _) => const AcademicsScreen()),
+          GoRoute(path: '/exams', builder: (_, _) => const ExamsScreen()),
           GoRoute(path: '/students', builder: (_, _) => const StudentsScreen()),
           GoRoute(path: '/fees', builder: (_, _) => const FeesScreen()),
           GoRoute(path: '/employees', builder: (_, _) => const EmployeesScreen()),

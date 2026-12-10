@@ -106,8 +106,8 @@ class PdfGenerators {
         pw.Container(
           padding: const pw.EdgeInsets.all(14),
           decoration: pw.BoxDecoration(
-            color: PdfColors.blue50,
-            border: pw.Border.all(color: PdfColors.blue200),
+            color: PdfColors.green50,
+            border: pw.Border.all(color: PdfColors.green200),
             borderRadius: pw.BorderRadius.circular(6),
           ),
           child: pw.Row(
@@ -120,7 +120,7 @@ class PdfGenerators {
                   children: [
                     pw.Text(
                       _safeText(brand.institutionName),
-                      style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900),
+                      style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold, color: PdfColors.green900),
                     ),
                     if (brand.affiliationBoard != null && brand.affiliationBoard!.isNotEmpty) ...[
                       pw.SizedBox(height: 2),
@@ -141,7 +141,7 @@ class PdfGenerators {
               pw.Container(
                 padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: pw.BoxDecoration(
-                  color: PdfColors.blue900,
+                  color: PdfColors.green900,
                   borderRadius: pw.BorderRadius.circular(4),
                 ),
                 child: pw.Text(
@@ -239,8 +239,8 @@ class PdfGenerators {
             pw.Container(
               padding: const pw.EdgeInsets.all(10),
               decoration: pw.BoxDecoration(
-                color: PdfColors.blue50,
-                border: pw.Border.all(color: PdfColors.blue200),
+                color: PdfColors.green50,
+                border: pw.Border.all(color: PdfColors.green200),
                 borderRadius: pw.BorderRadius.circular(5),
               ),
               child: pw.Row(
@@ -253,7 +253,7 @@ class PdfGenerators {
                       children: [
                         pw.Text(
                           _safeText(brand.institutionName),
-                          style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900),
+                          style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.green900),
                         ),
                         if (brand.affiliationBoard != null && brand.affiliationBoard!.isNotEmpty)
                           pw.Text(_safeText(brand.affiliationBoard!), style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
@@ -268,7 +268,7 @@ class PdfGenerators {
                   pw.Container(
                     padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                     decoration: pw.BoxDecoration(
-                      color: PdfColors.blue900,
+                      color: PdfColors.green900,
                       borderRadius: pw.BorderRadius.circular(4),
                     ),
                     child: pw.Text(
@@ -294,7 +294,7 @@ class PdfGenerators {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text('STUDENT DETAILS',
-                            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
+                            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
                         pw.Divider(color: PdfColors.grey300, height: 6),
                         _kvRow('Name:', '${receipt['student_name'] ?? '-'}'),
                         _kvRow('Admission No:', '${receipt['admission_no'] ?? '-'}'),
@@ -317,7 +317,7 @@ class PdfGenerators {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text('RECEIPT DETAILS',
-                            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
+                            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
                         pw.Divider(color: PdfColors.grey300, height: 6),
                         _kvRow('Receipt No:', '${receipt['receipt_no'] ?? '-'}'),
                         _kvRow('Payment Date:', '${receipt['paid_at'] ?? '-'}'.split('T').first),
@@ -341,7 +341,7 @@ class PdfGenerators {
               },
               children: [
                 pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: PdfColors.blue900),
+                  decoration: const pw.BoxDecoration(color: PdfColors.green900),
                   children: [
                     pw.Padding(
                       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -480,7 +480,7 @@ class PdfGenerators {
             pw.SizedBox(height: 16),
             pw.Container(
               padding: const pw.EdgeInsets.all(14),
-              color: PdfColors.blue50,
+              color: PdfColors.green50,
               child: pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
@@ -606,5 +606,206 @@ class PdfGenerators {
       bytes: await doc.save(),
       filename: '${_safeText('${cert['student_name']}_${typeLabel}_Certificate').replaceAll(RegExp(r'\s+'), '_')}.pdf',
     );
+  }
+
+  static Future<void> generateAdmitCardPdf({
+    required Map<String, dynamic> admitCard,
+    required List<Map<String, dynamic>> timetable,
+    required PdfBrandingHeader brand,
+  }) async {
+    final doc = pw.Document();
+    final examTitle = _safeText('${admitCard['exam_name'] ?? 'Examination'}');
+    final examTypeLabel = _safeText('${admitCard['exam_type'] ?? ''}').replaceAll('_', ' ').toUpperCase();
+    final studentName = _safeText('${admitCard['student_name'] ?? 'Student'}');
+
+    doc.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a6,
+        margin: const pw.EdgeInsets.all(10),
+        build: (_) {
+          pw.Widget compactKv(String k, String v) => pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 1.5),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('$k ', style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700)),
+                    pw.Expanded(child: pw.Text(_safeText(v), style: const pw.TextStyle(fontSize: 6.5))),
+                  ],
+                ),
+              );
+
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.green50,
+                  border: pw.Border.all(color: PdfColors.green200),
+                  borderRadius: pw.BorderRadius.circular(3),
+                ),
+                child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            _safeText(brand.institutionName),
+                            style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900),
+                          ),
+                          if (brand.address != null && brand.address!.isNotEmpty)
+                            pw.Text(_safeText(brand.address!), style: const pw.TextStyle(fontSize: 5.5, color: PdfColors.grey700)),
+                        ],
+                      ),
+                    ),
+                    pw.Container(
+                      padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                      decoration: pw.BoxDecoration(color: PdfColors.green900, borderRadius: pw.BorderRadius.circular(3)),
+                      child: pw.Text('ADMIT CARD', style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
+                    ),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 5),
+              pw.Text(
+                '$examTitle${examTypeLabel.isNotEmpty ? ' ($examTypeLabel)' : ''}',
+                style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900),
+                textAlign: pw.TextAlign.center,
+              ),
+              pw.SizedBox(height: 5),
+              pw.Container(
+                padding: const pw.EdgeInsets.all(5),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.grey400),
+                  borderRadius: pw.BorderRadius.circular(3),
+                ),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          compactKv('Card No:', '${admitCard['admit_card_no'] ?? '-'}'),
+                          compactKv('Student:', studentName),
+                          compactKv('Adm / ID:', '${admitCard['admission_no'] ?? '-'}'),
+                          compactKv('Roll No:', '${admitCard['roll_no'] ?? '-'}'),
+                        ],
+                      ),
+                    ),
+                    pw.SizedBox(width: 6),
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          compactKv('Class:', '${admitCard['program_name'] ?? '-'}'),
+                          compactKv('Sec/Sem:', '${admitCard['cohort_name'] ?? '-'}'),
+                          compactKv('Seat/Rm:', '${admitCard['seat_no'] ?? '-'} / ${admitCard['room_no'] ?? '-'}'),
+                          if (admitCard['exam_center'] != null && '${admitCard['exam_center']}'.isNotEmpty)
+                            compactKv('Center:', '${admitCard['exam_center']}'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 6),
+              pw.Text('EXAM TIMETABLE', style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+              pw.SizedBox(height: 3),
+              if (timetable.isEmpty)
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(5),
+                  decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey300)),
+                  child: pw.Text('No subject slots scheduled yet.', style: const pw.TextStyle(fontSize: 6.5)),
+                )
+              else
+                pw.Table(
+                  border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+                  columnWidths: {
+                    0: const pw.FlexColumnWidth(1.4),
+                    1: const pw.FlexColumnWidth(1.6),
+                    2: const pw.FlexColumnWidth(2.4),
+                    3: const pw.FlexColumnWidth(0.9),
+                  },
+                  children: [
+                    pw.TableRow(
+                      decoration: const pw.BoxDecoration(color: PdfColors.green900),
+                      children: ['Date', 'Time', 'Subject', 'Room']
+                          .map(
+                            (h) => pw.Padding(
+                              padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2.5),
+                              child: pw.Text(
+                                h,
+                                style: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    ...timetable.map((slot) {
+                      pw.Widget cell(String txt) => pw.Padding(
+                            padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                            child: pw.Text(_safeText(txt), style: const pw.TextStyle(fontSize: 6)),
+                          );
+                      return pw.TableRow(
+                        children: [
+                          cell('${slot['exam_date'] ?? '-'}'),
+                          cell('${slot['start_time'] ?? '-'}-${slot['end_time'] ?? '-'}'),
+                          cell('${slot['subject_name'] ?? '-'} (${slot['subject_code'] ?? ''})'),
+                          cell('${slot['room_no'] ?? '-'}'),
+                        ],
+                      );
+                    }),
+                  ],
+                ),
+              if (admitCard['instructions'] != null && '${admitCard['instructions']}'.isNotEmpty) ...[
+                pw.SizedBox(height: 5),
+                pw.Text(
+                  'Instructions: ${_safeText('${admitCard['instructions']}')}',
+                  style: const pw.TextStyle(fontSize: 5.5, color: PdfColors.grey700),
+                  maxLines: 3,
+                ),
+              ],
+              pw.Spacer(),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Container(width: 75, height: 0.7, color: PdfColors.grey500),
+                      pw.SizedBox(height: 2),
+                      pw.Text('Student Sign', style: const pw.TextStyle(fontSize: 6)),
+                    ],
+                  ),
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Container(width: 90, height: 0.7, color: PdfColors.grey500),
+                      pw.SizedBox(height: 2),
+                      pw.Text('Controller / Principal', style: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold)),
+                    ],
+                  ),
+                ],
+              ),
+              if (brand.showVendorBranding) ...[
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  _safeText(brand.poweredByText),
+                  textAlign: pw.TextAlign.center,
+                  style: const pw.TextStyle(fontSize: 5.5, color: PdfColors.grey600),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+
+    final fileBase = _safeText('${studentName}_${admitCard['admit_card_no'] ?? 'AdmitCard'}')
+        .replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+    await Printing.sharePdf(bytes: await doc.save(), filename: '$fileBase.pdf');
   }
 }

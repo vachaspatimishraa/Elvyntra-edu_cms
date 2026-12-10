@@ -7,14 +7,14 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { env } from '../src/config/env.js';
-import { closeDb, createDatabase, setDbForTesting } from '../src/db/connection.js';
+import { closeDb, createStandaloneMemoryPgForTesting, initMemoryPgForTesting } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { ensureDefaultAdminAccount, seedDatabase } from '../src/db/seed.js';
 import { assertProductionConfig } from '../src/config/env.js';
+import { setMailSenderForTesting, type OtpMailPayload } from '../src/utils/mailer.js';
 
 describe('Elvyntra EduCRM Backend API', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elvyntra-educrm-test-'));
-  const tmpDbPath = path.join(tmpDir, 'test.db');
   const tmpUploadsDir = path.join(tmpDir, 'uploads');
   let app: ReturnType<typeof createApp>;
 
@@ -30,10 +30,9 @@ describe('Elvyntra EduCRM Backend API', () => {
     env.uploadDir = tmpUploadsDir;
     fs.mkdirSync(tmpUploadsDir, { recursive: true });
 
-    const db = createDatabase(tmpDbPath);
-    setDbForTesting(db);
-    runMigrations(db);
-    seedDatabase(db);
+    const db = await initMemoryPgForTesting();
+    await runMigrations(db);
+    await seedDatabase(db);
 
     app = createApp();
 
@@ -51,8 +50,8 @@ describe('Elvyntra EduCRM Backend API', () => {
     ucerAdminToken = await login('admin@ucer.edu');
   });
 
-  afterAll(() => {
-    closeDb();
+  afterAll(async () => {
+    await closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -834,32 +833,29 @@ describe('Elvyntra EduCRM Backend API', () => {
     expect(hit429).toBe(true);
   });
 
-  it('provisions only the default super_admin account on a clean database', () => {
-    const cleanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elvyntra-clean-db-'));
-    const cleanDbPath = path.join(cleanDir, 'clean.db');
-    const cleanDb = createDatabase(cleanDbPath);
+  it('provisions only the default super_admin account on a clean database', async () => {
+    const cleanHandle = await createStandaloneMemoryPgForTesting();
     try {
-      runMigrations(cleanDb);
-      ensureDefaultAdminAccount(cleanDb);
-      ensureDefaultAdminAccount(cleanDb); // idempotent on restart
+      await runMigrations(cleanHandle.db);
+      await ensureDefaultAdminAccount(cleanHandle.db);
+      await ensureDefaultAdminAccount(cleanHandle.db); // idempotent on restart
 
-      const users = cleanDb.prepare('SELECT email, password_hash, role, is_active FROM users').all() as Array<{
+      const users = await cleanHandle.db.query<{
         email: string;
         password_hash: string;
         role: string;
         is_active: number;
-      }>;
+      }>('SELECT email, password_hash, role, is_active FROM users');
       expect(users).toHaveLength(1);
       expect(users[0].email).toBe('elvyntra@gmail.com');
       expect(users[0].role).toBe('super_admin');
       expect(users[0].is_active).toBe(1);
       expect(bcrypt.compareSync('Admin123', users[0].password_hash)).toBe(true);
 
-      const orgCount = (cleanDb.prepare('SELECT COUNT(*) AS cnt FROM organizations').get() as { cnt: number }).cnt;
+      const orgCount = (await cleanHandle.db.queryOne<{ cnt: number }>('SELECT COUNT(*)::int AS cnt FROM organizations'))?.cnt ?? 0;
       expect(orgCount).toBe(0);
     } finally {
-      cleanDb.close();
-      fs.rmSync(cleanDir, { recursive: true, force: true });
+      await cleanHandle.close();
     }
   });
 
@@ -1058,9 +1054,11 @@ describe('Elvyntra EduCRM Backend API', () => {
     expect(revokedCheck.status).toBe(401);
   });
 
-  it('rejects weak JWT_SECRET when NODE_ENV=production', () => {
+  it('rejects weak JWT_SECRET, wildcard CORS_ORIGIN, and missing DATABASE_URL when NODE_ENV=production', () => {
     const prevEnv = process.env.NODE_ENV;
     const prevSecret = process.env.JWT_SECRET;
+    const prevCors = process.env.CORS_ORIGIN;
+    const prevDbUrl = process.env.DATABASE_URL;
     try {
       process.env.NODE_ENV = 'production';
       process.env.JWT_SECRET = 'too-short';
@@ -1068,17 +1066,22 @@ describe('Elvyntra EduCRM Backend API', () => {
 
       process.env.JWT_SECRET = 'a'.repeat(48);
       process.env.CORS_ORIGIN = 'https://crm.example.com';
+      process.env.DATABASE_URL = '';
+      expect(() => assertProductionConfig()).toThrow(/DATABASE_URL/);
+
+      process.env.DATABASE_URL = 'postgresql://postgres:pass@localhost:5432/edu_crm';
       expect(() => assertProductionConfig()).not.toThrow();
 
       process.env.CORS_ORIGIN = '*';
       expect(() => assertProductionConfig()).toThrow(/CORS_ORIGIN/);
     } finally {
       process.env.NODE_ENV = prevEnv;
-      if (prevSecret === undefined) {
-        delete process.env.JWT_SECRET;
-      } else {
-        process.env.JWT_SECRET = prevSecret;
-      }
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevCors === undefined) delete process.env.CORS_ORIGIN;
+      else process.env.CORS_ORIGIN = prevCors;
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
     }
   });
 
@@ -1236,7 +1239,7 @@ describe('Elvyntra EduCRM Backend API', () => {
       .send({ applicantName: 'Cross Tenant', phone: '9876543210', targetProgramId: 'prg-ucer-cse' });
     expect(crossInq.status).toBe(404);
 
-    // timetable.manage works for scheduling, and fee defaulters ignore future non-overdue invoices
+    // academics.manage works for scheduling, and fee defaulters ignore future non-overdue invoices
     await request(app)
       .post('/api/v1/organizations/users')
       .set('Authorization', `Bearer ${spsAdminToken}`)
@@ -1246,7 +1249,7 @@ describe('Elvyntra EduCRM Backend API', () => {
         password: 'Password123',
         role: 'staff',
         modules: ['academics'],
-        permissions: ['academics.view', 'timetable.manage'],
+        permissions: ['academics.view', 'academics.manage'],
       });
     const ttToken = (
       await request(app).post('/api/v1/auth/login').send({ email: 'tt.perm@springfield.edu', password: 'Password123' })
@@ -1444,5 +1447,192 @@ describe('Elvyntra EduCRM Backend API', () => {
       .delete(`/api/v1/hr/leave-types/${paidType.id}`)
       .set('Authorization', `Bearer ${spsAdminToken}`);
     expect(delLeaveType.status).toBe(409);
+  });
+
+  it('supports class/year-wise exams (CT-1/Half Yearly/Final), date-time subject timetable, and admit card generation with timetable', async () => {
+    const subRes = await request(app)
+      .get('/api/v1/academics/subjects')
+      .set('Authorization', `Bearer ${spsAdminToken}`);
+    const firstSub = subRes.body.items[0] as { id: string; program_id: string };
+    const progId = firstSub.program_id;
+    const progSubjects = (subRes.body.items as Array<{ id: string; program_id: string }>).filter(
+      (s) => s.program_id === progId,
+    );
+    const sesRes = await request(app)
+      .get('/api/v1/organizations/sessions')
+      .set('Authorization', `Bearer ${spsAdminToken}`);
+    const sesId = sesRes.body.items[0].id as string;
+
+    // 1. Create CT-1 Exam for a class/year
+    const examRes = await request(app)
+      .post('/api/v1/exams')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({
+        sessionId: sesId,
+        programId: progId,
+        academicYear: '1st Year',
+        name: 'CT-1 Autumn 2026',
+        examType: 'ct_1',
+        startDate: '2026-10-10',
+        endDate: '2026-10-15',
+        examCenter: 'Main Block',
+      });
+    expect(examRes.status).toBe(201);
+    const examId = examRes.body.item.id as string;
+
+    // 2. Add subject-wise date & time slot + reject overlap
+    const slot1 = await request(app)
+      .post(`/api/v1/exams/${examId}/timetable`)
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({
+        subjectId: progSubjects[0].id,
+        examDate: '2026-10-10',
+        startTime: '10:00',
+        endTime: '12:00',
+        roomNo: 'Hall-101',
+        maxMarks: 50,
+      });
+    expect(slot1.status).toBe(201);
+
+    // Inline new subject creation inside Exam Timetable
+    const inlineSlot = await request(app)
+      .post(`/api/v1/exams/${examId}/timetable`)
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({
+        subjectName: 'Applied Physics',
+        subjectCode: 'PHY101',
+        examDate: '2026-10-12',
+        startTime: '10:00',
+        endTime: '12:00',
+        roomNo: 'Hall-102',
+        maxMarks: 50,
+      });
+    expect(inlineSlot.status).toBe(201);
+    expect(inlineSlot.body.item.subject_name).toBe('Applied Physics');
+
+    if (progSubjects.length > 1) {
+      const overlap = await request(app)
+        .post(`/api/v1/exams/${examId}/timetable`)
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          subjectId: progSubjects[1].id,
+          examDate: '2026-10-10',
+          startTime: '11:00',
+          endTime: '13:00',
+        });
+      expect(overlap.status).toBe(409);
+    }
+
+    // 3. Bulk generate admit cards for the class
+    const genRes = await request(app)
+      .post(`/api/v1/exams/${examId}/admit-cards/generate`)
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ roomNo: 'Hall-101', seatPrefix: 'CT' });
+    expect(genRes.status).toBe(201);
+    expect(genRes.body.generatedCount).toBeGreaterThanOrEqual(1);
+    const cardId = genRes.body.createdIds[0] as string;
+
+    // 4. Fetch admit card + student's exam timetable
+    const detail = await request(app)
+      .get(`/api/v1/exams/admit-cards/${cardId}`)
+      .set('Authorization', `Bearer ${spsAdminToken}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.admitCard.admit_card_no).toMatch(/^AC-/);
+    expect(detail.body.timetable.length).toBe(2);
+    expect(detail.body.timetable[0].subject_id).toBe(progSubjects[0].id);
+
+    // 5. Revoke admit card
+    const rev = await request(app)
+      .patch(`/api/v1/exams/admit-cards/${cardId}`)
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ status: 'revoked' });
+    expect(rev.status).toBe(200);
+    expect(rev.body.item.status).toBe('revoked');
+
+    // 6. RBAC: accountant without exams.manage cannot create exams
+    const accForbidden = await request(app)
+      .post('/api/v1/exams')
+      .set('Authorization', `Bearer ${spsAccToken}`)
+      .send({
+        sessionId: sesId,
+        programId: progId,
+        name: 'Unauthorized Exam',
+        examType: 'half_yearly',
+      });
+    expect(accForbidden.status).toBe(403);
+  });
+
+  it('supports SMTP 6-digit OTP forgot-password & reset-password flow with anti-enumeration and attempt lockout', async () => {
+    // 1. Returns 503 when SMTP is not configured
+    setMailSenderForTesting(null);
+    const noSmtp = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: 'accounts@springfield.edu' });
+    expect(noSmtp.status).toBe(503);
+
+    // 2. Capture delivered 6-digit OTP via test mail sender hook
+    const sent: OtpMailPayload[] = [];
+    setMailSenderForTesting(async (payload) => {
+      sent.push(payload);
+    });
+
+    try {
+      // Unknown email returns same safe 200 without sending email
+      const unknownRes = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'nobody@springfield.edu' });
+      expect(unknownRes.status).toBe(200);
+      expect(sent.length).toBe(0);
+
+      // Known active user receives 6-digit OTP with 150s (2.5m) resend cooldown
+      const reqRes = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'accounts@springfield.edu' });
+      expect(reqRes.status).toBe(200);
+      expect(reqRes.body.resendCooldownSeconds).toBe(150);
+      expect(sent.length).toBe(1);
+      expect(sent[0].otp).toMatch(/^\d{6}$/);
+      const otp = sent[0].otp;
+
+      // Immediate resend within 2.5 minutes is blocked with 429
+      const resendTooSoon = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'accounts@springfield.edu' });
+      expect(resendTooSoon.status).toBe(429);
+      expect(sent.length).toBe(1);
+
+      // Wrong OTP is rejected
+      const badOtp = await request(app)
+        .post('/api/v1/auth/reset-password-otp')
+        .send({ email: 'accounts@springfield.edu', otp: otp === '000000' ? '111111' : '000000', newPassword: 'OtpReset@123' });
+      expect(badOtp.status).toBe(400);
+
+      // Valid 6-digit OTP resets password & revokes old token
+      const okReset = await request(app)
+        .post('/api/v1/auth/reset-password-otp')
+        .send({ email: 'accounts@springfield.edu', otp, newPassword: 'OtpReset@123' });
+      expect(okReset.status).toBe(200);
+
+      // Old token invalidated via token_version increment
+      const oldTokCheck = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${spsAccToken}`);
+      expect(oldTokCheck.status).toBe(401);
+
+      // Reuse same OTP rejected
+      const reuse = await request(app)
+        .post('/api/v1/auth/reset-password-otp')
+        .send({ email: 'accounts@springfield.edu', otp, newPassword: 'AnotherPass@1' });
+      expect(reuse.status).toBe(400);
+
+      // Sign in with new password succeeds
+      const newLogin = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ email: 'accounts@springfield.edu', password: 'OtpReset@123' });
+      expect(newLogin.status).toBe(200);
+      spsAccToken = newLogin.body.token as string;
+    } finally {
+      setMailSenderForTesting(null);
+    }
   });
 });

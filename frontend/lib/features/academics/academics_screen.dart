@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_provider.dart';
-import '../../shared/widgets/date_time_picker_fields.dart';
 import '../../shared/widgets/ui_kit.dart';
 import '../students/widgets/student_dialogs.dart';
 
@@ -18,13 +17,12 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
   List<Map<String, dynamic>> _programs = [];
   List<Map<String, dynamic>> _cohorts = [];
   List<Map<String, dynamic>> _subjects = [];
-  List<Map<String, dynamic>> _slots = [];
   List<Map<String, dynamic>> _teachers = [];
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 4, vsync: this);
+    _tabs = TabController(length: 3, vsync: this);
     _load();
   }
 
@@ -46,7 +44,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
         api.get('/academics/programs'),
         api.get('/academics/cohorts'),
         api.get('/academics/subjects'),
-        api.get('/academics/timetable'),
         api.get('/employees', query: {'employeeType': 'teaching', 'limit': 500}),
       ]);
       if (mounted) {
@@ -54,8 +51,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
           _programs = ((res[0]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
           _cohorts = ((res[1]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
           _subjects = ((res[2]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
-          _slots = ((res[3]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
-          _teachers = ((res[4]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+          _teachers = ((res[3]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
           _loading = false;
         });
       }
@@ -182,123 +178,171 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
     );
   }
 
-  Future<void> _addSlotDialog() async {
+  Future<void> _addSubjectDialog() async {
     final auth = ref.read(authProvider);
-    final sessionId = auth.activeSessionId;
-    if (_cohorts.isEmpty || _subjects.isEmpty || sessionId == null) {
-      showAppSnack(context, 'Cohorts and subjects are required first', isError: true);
+    if (_programs.isEmpty) {
+      showAppSnack(context, 'Create a ${auth.vocab.programLabel} first', isError: true);
       return;
     }
-    String cohortId = '${_cohorts.first['id']}';
-    String subjectId = '${_subjects.first['id']}';
+
+    String selectedProgram = '${_programs.first['id']}';
+    String? selectedCohort;
+    String subjectType = 'core';
     String? teacherId = _teachers.isNotEmpty ? '${_teachers.first['id']}' : null;
-    String day = 'Mon';
-    final startCtrl = TextEditingController(text: '11:00');
-    final endCtrl = TextEditingController(text: '11:50');
-    final roomCtrl = TextEditingController(text: 'Room 102');
+    final nameCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    final yearCtrl = TextEditingController();
+    final creditsCtrl = TextEditingController(text: '3');
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          insetPadding: AppResponsive.dialogInsetPadding(ctx),
-          title: const Text('Schedule Timetable Slot'),
-          content: AppResponsive.alertContent(
-            ctx,
-            maxWidth: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: cohortId,
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: auth.vocab.cohortLabel),
-                  items: _cohorts
-                      .map((c) => DropdownMenuItem(
-                            value: '${c['id']}',
-                            child: Text('${c['program_name']} • ${c['name']}', overflow: TextOverflow.ellipsis),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setS(() => cohortId = v ?? cohortId),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: subjectId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Subject'),
-                  items: _subjects
-                      .map((s) => DropdownMenuItem(
-                            value: '${s['id']}',
-                            child: Text('${s['name']} (${s['code']})', overflow: TextOverflow.ellipsis),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setS(() => subjectId = v ?? subjectId),
-                ),
-                const SizedBox(height: 10),
-                if (_teachers.isNotEmpty)
+        builder: (ctx, setS) {
+          final progCohorts = _cohorts.where((c) => '${c['program_id']}' == selectedProgram).toList();
+          if (selectedCohort != null && !progCohorts.any((c) => '${c['id']}' == selectedCohort)) {
+            selectedCohort = null;
+          }
+          return AlertDialog(
+            insetPadding: AppResponsive.dialogInsetPadding(ctx),
+            title: const Text('Add Subject (Class / Section / Year Wise)'),
+            content: AppResponsive.alertContent(
+              ctx,
+              maxWidth: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   DropdownButtonFormField<String>(
-                    initialValue: teacherId,
+                    initialValue: selectedProgram,
                     isExpanded: true,
-                    decoration: InputDecoration(labelText: auth.vocab.teacherLabel),
-                    items: _teachers
-                        .map((t) => DropdownMenuItem(
-                              value: '${t['id']}',
-                              child: Text('${t['first_name']} ${t['last_name']}', overflow: TextOverflow.ellipsis),
+                    decoration: InputDecoration(labelText: '${auth.vocab.programLabel} *'),
+                    items: _programs
+                        .map((p) => DropdownMenuItem(
+                              value: '${p['id']}',
+                              child: Text('${p['name']} (${p['code']})', overflow: TextOverflow.ellipsis),
                             ))
                         .toList(),
-                    onChanged: (v) => setS(() => teacherId = v),
+                    onChanged: (v) => setS(() {
+                      selectedProgram = v ?? selectedProgram;
+                      selectedCohort = null;
+                    }),
                   ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: day,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Day'),
-                  items: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-                      .map((d) => DropdownMenuItem(value: d, child: Text(d)))
-                      .toList(),
-                  onChanged: (v) => setS(() => day = v ?? day),
-                ),
-                const SizedBox(height: 10),
-                ResponsiveFormRow(
-                  minRowWidth: 320,
-                  children: [
-                    TimePickerField(controller: startCtrl, labelText: 'Start Time (HH:MM)'),
-                    TimePickerField(controller: endCtrl, labelText: 'End Time (HH:MM)'),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String?>(
+                    initialValue: selectedCohort,
+                    isExpanded: true,
+                    decoration: InputDecoration(labelText: '${auth.vocab.cohortLabel} (Optional)'),
+                    items: [
+                      DropdownMenuItem<String?>(value: null, child: Text('All ${auth.vocab.cohortsPlural}')),
+                      ...progCohorts.map(
+                        (c) => DropdownMenuItem<String?>(
+                          value: '${c['id']}',
+                          child: Text('${c['name']}', overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) => setS(() => selectedCohort = v),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: yearCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Academic Year (Optional)',
+                      hintText: 'e.g. 1st Year, 2nd Year, 2026-27',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ResponsiveFormRow(
+                    minRowWidth: 320,
+                    children: [
+                      TextField(
+                        controller: nameCtrl,
+                        decoration: const InputDecoration(labelText: 'Subject Name *'),
+                      ),
+                      TextField(
+                        controller: codeCtrl,
+                        decoration: const InputDecoration(labelText: 'Subject Code *', hintText: 'e.g. CS301'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ResponsiveFormRow(
+                    minRowWidth: 320,
+                    children: [
+                      DropdownButtonFormField<String>(
+                        initialValue: subjectType,
+                        decoration: const InputDecoration(labelText: 'Subject Type'),
+                        items: const [
+                          DropdownMenuItem(value: 'core', child: Text('Core')),
+                          DropdownMenuItem(value: 'elective', child: Text('Elective')),
+                          DropdownMenuItem(value: 'lab', child: Text('Lab / Practical')),
+                        ],
+                        onChanged: (v) => setS(() => subjectType = v ?? subjectType),
+                      ),
+                      TextField(
+                        controller: creditsCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Credits'),
+                      ),
+                    ],
+                  ),
+                  if (_teachers.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String?>(
+                      initialValue: teacherId,
+                      isExpanded: true,
+                      decoration: InputDecoration(labelText: '${auth.vocab.teacherLabel} (Optional)'),
+                      items: [
+                        const DropdownMenuItem<String?>(value: null, child: Text('Unassigned')),
+                        ..._teachers.map(
+                          (t) => DropdownMenuItem<String?>(
+                            value: '${t['id']}',
+                            child: Text('${t['first_name']} ${t['last_name']}', overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) => setS(() => teacherId = v),
+                    ),
                   ],
-                ),
-                const SizedBox(height: 10),
-                TextField(controller: roomCtrl, decoration: const InputDecoration(labelText: 'Room / Lab')),
-              ],
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  await ref.read(apiClientProvider).post('/academics/timetable', data: {
-                    'sessionId': sessionId,
-                    'cohortId': cohortId,
-                    'subjectId': subjectId,
-                    'teacherId': ?teacherId,
-                    'dayOfWeek': day,
-                    'startTime': startCtrl.text.trim(),
-                    'endTime': endCtrl.text.trim(),
-                    'roomNo': roomCtrl.text.trim(),
-                  });
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  await _load();
-                  if (mounted) showAppSnack(context, 'Timetable slot added');
-                } catch (e) {
-                  if (mounted) showAppSnack(context, e.toString(), isError: true);
-                }
-              },
-              child: const Text('Schedule'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().isEmpty || codeCtrl.text.trim().isEmpty) {
+                    showAppSnack(context, 'Subject name and code are required', isError: true);
+                    return;
+                  }
+                  try {
+                    await ref.read(apiClientProvider).post('/academics/subjects', data: {
+                      'programId': selectedProgram,
+                      'cohortId': ?selectedCohort,
+                      if (yearCtrl.text.trim().isNotEmpty) 'academicYear': yearCtrl.text.trim(),
+                      'name': nameCtrl.text.trim(),
+                      'code': codeCtrl.text.trim(),
+                      'credits': int.tryParse(creditsCtrl.text.trim()) ?? 3,
+                      'subjectType': subjectType,
+                      'teacherId': ?teacherId,
+                    });
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    await _load();
+                    if (mounted) showAppSnack(context, 'Subject added');
+                  } catch (e) {
+                    if (mounted) showAppSnack(context, e.toString(), isError: true);
+                  }
+                },
+                child: const Text('Save Subject'),
+              ),
+            ],
+          );
+        },
       ),
     );
+    nameCtrl.dispose();
+    codeCtrl.dispose();
+    yearCtrl.dispose();
+    creditsCtrl.dispose();
   }
 
   Future<void> _showStudentsDialog({required String title, String? programId, String? cohortId}) async {
@@ -451,7 +495,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                                           ),
                                           IconButton(
                                             tooltip: 'Delete Student',
-                                            icon: const Icon(Icons.delete_outline, size: 19, color: Color(0xFFB91C1C)),
+                                            icon: Icon(Icons.delete_outline, size: 19, color: Theme.of(context).colorScheme.onSurface),
                                             onPressed: () => StudentDialogs.confirmAndDeleteStudent(
                                               context: context,
                                               ref: ref,
@@ -491,7 +535,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
       );
     }
     final canEdit = auth.user?.canManageAcademics == true;
-    final canEditTimetable = canEdit || auth.user?.canManageTimetable == true;
 
     return NestedScrollView(
       headerSliverBuilder: (_, _) => [
@@ -500,8 +543,8 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SectionHeader(
-                title: 'Academics & Timetable',
-                subtitle: '${auth.vocab.programsPlural}, ${auth.vocab.cohortsPlural}, subjects & conflict-free schedules',
+                title: 'Academics',
+                subtitle: '${auth.vocab.programsPlural}, ${auth.vocab.cohortsPlural} & subjects',
                 actions: [
                   if (canEdit)
                     OutlinedButton.icon(
@@ -515,11 +558,11 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                       icon: const Icon(Icons.add),
                       label: Text('New ${auth.vocab.cohortLabel}'),
                     ),
-                  if (canEditTimetable)
-                    FilledButton.icon(
-                      onPressed: _addSlotDialog,
-                      icon: const Icon(Icons.schedule),
-                      label: const Text('Add Timetable Slot'),
+                  if (canEdit)
+                    OutlinedButton.icon(
+                      onPressed: _addSubjectDialog,
+                      icon: const Icon(Icons.menu_book_outlined),
+                      label: const Text('New Subject'),
                     ),
                 ],
               ),
@@ -532,7 +575,6 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   Tab(text: auth.vocab.programsPlural),
                   Tab(text: auth.vocab.cohortsPlural),
                   const Tab(text: 'Subjects'),
-                  const Tab(text: 'Timetable'),
                 ],
               ),
               const SizedBox(height: 12),
@@ -596,42 +638,16 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (_, i) {
                     final s = _subjects[i];
+                    final cohortPart = s['cohort_name'] != null ? ' • ${s['cohort_name']}' : '';
+                    final yearPart = s['academic_year'] != null ? ' • ${s['academic_year']}' : '';
                     return ResponsiveEntityCard(
                       leading: const Icon(Icons.menu_book_outlined),
                       title: Text('${s['name']} (${s['code']})'),
-                      subtitle: Text('${s['program_name']} • ${auth.vocab.teacherLabel}: ${s['teacher_name'] ?? '-'} • Credits: ${s['credits']}'),
+                      subtitle: Text('${s['program_name']}$cohortPart$yearPart • ${auth.vocab.teacherLabel}: ${s['teacher_name'] ?? '-'} • Credits: ${s['credits']}'),
                       trailingWidgets: [StatusBadge('${s['subject_type']}')],
                     );
                   },
                 ),
-                _slots.isEmpty
-                    ? const EmptyState(icon: Icons.schedule, message: 'No timetable slots scheduled.')
-                    : ListView.separated(
-                        itemCount: _slots.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (_, i) {
-                          final t = _slots[i];
-                          return ResponsiveEntityCard(
-                            leading: Chip(label: Text('${t['day_of_week']}')),
-                            title: Text('${t['start_time']} - ${t['end_time']} • ${t['subject_name']}'),
-                            subtitle: Text('${t['program_name']} (${t['cohort_name']}) • ${t['teacher_name'] ?? '-'} • ${t['room_no'] ?? '-'}'),
-                            trailingWidgets: [
-                              if (canEditTimetable)
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: () async {
-                                    try {
-                                      await ref.read(apiClientProvider).delete('/academics/timetable/${t['id']}');
-                                      await _load();
-                                    } catch (e) {
-                                      if (context.mounted) showAppSnack(context, e.toString(), isError: true);
-                                    }
-                                  },
-                                ),
-                            ],
-                          );
-                        },
-                      ),
               ],
             ),
     );

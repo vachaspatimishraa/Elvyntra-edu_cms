@@ -939,7 +939,7 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface, foregroundColor: Theme.of(context).colorScheme.surface),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete User'),
           ),
@@ -1068,7 +1068,7 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                   ),
                 if (!isSelf && canTouchTarget)
                   TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: const Color(0xFFB91C1C)),
+                    style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
                     onPressed: () => _deleteUserDialog(u),
                     icon: const Icon(Icons.delete_outline, size: 16),
                     label: const Text('Delete'),

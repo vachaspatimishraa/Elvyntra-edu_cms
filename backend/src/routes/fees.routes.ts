@@ -24,27 +24,27 @@ function getLocalToday(now = new Date()): string {
 feesRouter.get(
   '/summary',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
     const today = getLocalToday();
-    const totals = db
-      .prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN status != 'waived' THEN total_amount - discount_amount + fine_amount ELSE 0 END), 0) AS total_billed,
-           COALESCE(SUM(paid_amount), 0) AS total_collected,
-           COALESCE(SUM(CASE WHEN status != 'waived' THEN MAX(0, total_amount - discount_amount + fine_amount - paid_amount) ELSE 0 END), 0) AS total_pending,
-           COALESCE(SUM(CASE WHEN status = 'waived' THEN total_amount ELSE 0 END), 0) AS waived_amount,
-           COUNT(CASE WHEN status IN ('unpaid', 'partial', 'overdue') AND due_date < ? AND (total_amount - discount_amount + fine_amount - paid_amount) > 0 THEN 1 END) AS overdue_count,
-           COALESCE(SUM(CASE WHEN status IN ('unpaid', 'partial', 'overdue') AND due_date < ? AND (total_amount - discount_amount + fine_amount - paid_amount) > 0
-             THEN (total_amount - discount_amount + fine_amount - paid_amount) ELSE 0 END), 0) AS overdue_amount
-         FROM fee_invoices
-         WHERE organization_id = ?`,
-      )
-      .get(today, today, req.tenantId) as Record<string, number>;
+    const totals = (await db.queryOne<Record<string, number>>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN status != 'waived' THEN total_amount - discount_amount + fine_amount ELSE 0 END), 0)::double precision AS total_billed,
+         COALESCE(SUM(paid_amount), 0)::double precision AS total_collected,
+         COALESCE(SUM(CASE WHEN status != 'waived' THEN GREATEST(0, total_amount - discount_amount + fine_amount - paid_amount) ELSE 0 END), 0)::double precision AS total_pending,
+         COALESCE(SUM(CASE WHEN status = 'waived' THEN total_amount ELSE 0 END), 0)::double precision AS waived_amount,
+         COUNT(CASE WHEN status IN ('unpaid', 'partial', 'overdue') AND due_date < $1 AND (total_amount - discount_amount + fine_amount - paid_amount) > 0 THEN 1 END)::int AS overdue_count,
+         COALESCE(SUM(CASE WHEN status IN ('unpaid', 'partial', 'overdue') AND due_date < $2 AND (total_amount - discount_amount + fine_amount - paid_amount) > 0
+           THEN (total_amount - discount_amount + fine_amount - paid_amount) ELSE 0 END), 0)::double precision AS overdue_amount
+       FROM fee_invoices
+       WHERE organization_id = $3`,
+      [today, today, req.tenantId],
+    ))!;
 
-    const paymentCount = (
-      db.prepare('SELECT COUNT(*) AS cnt FROM fee_payments WHERE organization_id = ?').get(req.tenantId) as { cnt: number }
-    ).cnt;
+    const paymentCount =
+      (await db.queryOne<{ cnt: number }>('SELECT COUNT(*)::int AS cnt FROM fee_payments WHERE organization_id = $1', [
+        req.tenantId,
+      ]))?.cnt ?? 0;
 
     res.json({
       totalBilled: roundMoney(totals.total_billed || 0),
@@ -62,10 +62,10 @@ feesRouter.get(
 feesRouter.get(
   '/heads',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
-    const items = getDb()
-      .prepare('SELECT * FROM fee_heads WHERE organization_id = ? ORDER BY name ASC')
-      .all(req.tenantId);
+  asyncHandler(async (req, res) => {
+    const items = await getDb().query('SELECT * FROM fee_heads WHERE organization_id = $1 ORDER BY name ASC', [
+      req.tenantId,
+    ]);
     res.json({ items });
   }),
 );
@@ -73,7 +73,7 @@ feesRouter.get(
 feesRouter.post(
   '/heads',
   requirePermission('fees.structures.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       name: z.string().min(2),
       code: z.string().min(2),
@@ -81,10 +81,15 @@ feesRouter.post(
     });
     const data = schema.parse(req.body);
     const id = uuidv4();
-    getDb()
-      .prepare('INSERT INTO fee_heads (id, organization_id, name, code, description) VALUES (?, ?, ?, ?, ?)')
-      .run(id, req.tenantId, data.name.trim(), data.code.trim().toUpperCase(), data.description || null);
-    res.status(201).json({ item: getDb().prepare('SELECT * FROM fee_heads WHERE id = ?').get(id) });
+    const db = getDb();
+    await db.run('INSERT INTO fee_heads (id, organization_id, name, code, description) VALUES ($1, $2, $3, $4, $5)', [
+      id,
+      req.tenantId,
+      data.name.trim(),
+      data.code.trim().toUpperCase(),
+      data.description || null,
+    ]);
+    res.status(201).json({ item: await db.queryOne('SELECT * FROM fee_heads WHERE id = $1', [id]) });
   }),
 );
 
@@ -92,28 +97,27 @@ feesRouter.post(
 feesRouter.get(
   '/structures',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
-    const structures = db
-      .prepare(
-        `SELECT fs.*, p.name AS program_name, c.name AS cohort_name, ses.name AS session_name
-         FROM fee_structures fs
-         JOIN academic_programs p ON p.id = fs.program_id
-         LEFT JOIN academic_cohorts c ON c.id = fs.cohort_id
-         JOIN academic_sessions ses ON ses.id = fs.session_id
-         WHERE fs.organization_id = ?
-         ORDER BY fs.created_at DESC`,
-      )
-      .all(req.tenantId) as Array<Record<string, unknown>>;
+    const structures = await db.query<Record<string, unknown>>(
+      `SELECT fs.*, p.name AS program_name, c.name AS cohort_name, ses.name AS session_name
+       FROM fee_structures fs
+       JOIN academic_programs p ON p.id = fs.program_id
+       LEFT JOIN academic_cohorts c ON c.id = fs.cohort_id
+       JOIN academic_sessions ses ON ses.id = fs.session_id
+       WHERE fs.organization_id = $1
+       ORDER BY fs.created_at DESC`,
+      [req.tenantId],
+    );
 
-    const itemStmt = db.prepare(`
+    const itemSql = `
       SELECT fsi.*, fh.name AS head_name, fh.code AS head_code
       FROM fee_structure_items fsi
       JOIN fee_heads fh ON fh.id = fsi.fee_head_id
-      WHERE fsi.structure_id = ?
-    `);
+      WHERE fsi.structure_id = $1
+    `;
     for (const s of structures) {
-      s.items = itemStmt.all(s.id);
+      s.items = await db.query(itemSql, [s.id]);
     }
     res.json({ items: structures });
   }),
@@ -122,7 +126,7 @@ feesRouter.get(
 feesRouter.post(
   '/structures',
   requirePermission('fees.structures.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       sessionId: z.string().min(1),
       programId: z.string().min(1),
@@ -142,35 +146,39 @@ feesRouter.post(
     const total = roundMoney(data.items.reduce((acc, i) => acc + i.amount, 0));
     const id = uuidv4();
 
-    withTransaction((db) => {
-      assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
-      assertOrgScoped(db, 'academic_programs', data.programId, req.tenantId!, 'Program');
-      assertOrgScoped(db, 'academic_cohorts', data.cohortId, req.tenantId!, 'Cohort');
+    await withTransaction(async (db) => {
+      await assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
+      await assertOrgScoped(db, 'academic_programs', data.programId, req.tenantId!, 'Program');
+      await assertOrgScoped(db, 'academic_cohorts', data.cohortId, req.tenantId!, 'Cohort');
       for (const item of data.items) {
-        assertOrgScoped(db, 'fee_heads', item.feeHeadId, req.tenantId!, 'Fee head');
+        await assertOrgScoped(db, 'fee_heads', item.feeHeadId, req.tenantId!, 'Fee head');
       }
 
-      db.prepare(`
-        INSERT INTO fee_structures (id, organization_id, session_id, program_id, cohort_id, name, frequency, total_amount)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, req.tenantId, data.sessionId, data.programId, data.cohortId || null, data.name.trim(), data.frequency, total);
+      await db.run(
+        `INSERT INTO fee_structures (id, organization_id, session_id, program_id, cohort_id, name, frequency, total_amount)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [id, req.tenantId, data.sessionId, data.programId, data.cohortId || null, data.name.trim(), data.frequency, total],
+      );
 
-      const insItem = db.prepare('INSERT INTO fee_structure_items (id, structure_id, fee_head_id, amount) VALUES (?, ?, ?, ?)');
+      const insItemSql = 'INSERT INTO fee_structure_items (id, structure_id, fee_head_id, amount) VALUES ($1, $2, $3, $4)';
       for (const item of data.items) {
-        insItem.run(uuidv4(), id, item.feeHeadId, roundMoney(item.amount));
+        await db.run(insItemSql, [uuidv4(), id, item.feeHeadId, roundMoney(item.amount)]);
       }
     });
 
-    res.status(201).json({ item: getDb().prepare('SELECT * FROM fee_structures WHERE id = ?').get(id) });
+    res.status(201).json({ item: await getDb().queryOne('SELECT * FROM fee_structures WHERE id = $1', [id]) });
   }),
 );
 
 feesRouter.delete(
   '/structures/:id',
   requirePermission('fees.structures.manage'),
-  asyncHandler((req, res) => {
-    const info = getDb().prepare('DELETE FROM fee_structures WHERE id = ? AND organization_id = ?').run(req.params.id, req.tenantId);
-    if (info.changes === 0) throw new NotFoundError('Fee structure not found');
+  asyncHandler(async (req, res) => {
+    const info = await getDb().run('DELETE FROM fee_structures WHERE id = $1 AND organization_id = $2', [
+      req.params.id,
+      req.tenantId,
+    ]);
+    if (info.rowCount === 0) throw new NotFoundError('Fee structure not found');
     res.json({ deleted: true });
   }),
 );
@@ -179,7 +187,7 @@ feesRouter.delete(
 feesRouter.get(
   '/invoices',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const status = typeof req.query.status === 'string' ? req.query.status : null;
     const studentId = typeof req.query.studentId === 'string' ? req.query.studentId : null;
     const paging = parsePagination(req.query as Record<string, unknown>, 100, 500);
@@ -195,7 +203,7 @@ feesRouter.get(
     }
 
     const db = getDb();
-    const total = (db.prepare(`SELECT COUNT(*) AS cnt FROM fee_invoices fi ${whereSql}`).get(...params) as { cnt: number }).cnt;
+    const total = (await db.queryOne<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM fee_invoices fi ${whereSql}`, params))?.cnt ?? 0;
     const sql = `
       WITH paged AS (
         SELECT fi.*
@@ -211,14 +219,14 @@ feesRouter.get(
              s.cohort_id,
              p.name AS program_name,
              c.name AS cohort_name,
-             ROUND(p0.total_amount - p0.discount_amount + p0.fine_amount - p0.paid_amount, 2) AS balance_amount
+             ROUND((p0.total_amount - p0.discount_amount + p0.fine_amount - p0.paid_amount)::numeric, 2)::double precision AS balance_amount
       FROM paged p0
       JOIN students s ON s.id = p0.student_id
       LEFT JOIN academic_programs p ON p.id = s.program_id
       LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
       ORDER BY p0.created_at DESC
     `;
-    const items = db.prepare(sql).all(...params, paging.limit, paging.offset);
+    const items = await db.query(sql, [...params, paging.limit, paging.offset]);
     res.json(buildPaginatedResponse(items, total, paging));
   }),
 );
@@ -226,7 +234,7 @@ feesRouter.get(
 feesRouter.post(
   '/invoices',
   requirePermission('fees.invoices.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       studentId: z.string().min(1),
       structureId: z.string().optional(),
@@ -247,87 +255,88 @@ feesRouter.post(
 
     const id = uuidv4();
 
-    withTransaction((db) => {
-      const stu = db.prepare('SELECT id, session_id FROM students WHERE id = ? AND organization_id = ?').get(data.studentId, req.tenantId) as { id: string; session_id: string | null } | undefined;
+    await withTransaction(async (db) => {
+      const stu = await db.queryOne<{ id: string; session_id: string | null }>(
+        'SELECT id, session_id FROM students WHERE id = $1 AND organization_id = $2',
+        [data.studentId, req.tenantId],
+      );
       if (!stu) throw new NotFoundError('Student not found');
 
-      assertOrgScoped(db, 'fee_structures', data.structureId, req.tenantId!, 'Fee structure');
-      assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
+      await assertOrgScoped(db, 'fee_structures', data.structureId, req.tenantId!, 'Fee structure');
+      await assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
 
-      const invoiceNo = nextSequenceNo(db, 'fee_invoices', 'invoice_no', req.tenantId!, 'INV');
-      db.prepare(`
-        INSERT INTO fee_invoices (
-          id, organization_id, student_id, session_id, structure_id, invoice_no,
-          title, due_date, total_amount, discount_amount, discount_reason, fine_amount, paid_amount, status, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
-      `).run(
-        id,
-        req.tenantId,
-        data.studentId,
-        data.sessionId || stu.session_id || null,
-        data.structureId || null,
-        invoiceNo,
-        data.title.trim(),
-        data.dueDate,
-        totalAmt,
-        discAmt,
-        data.discountReason || null,
-        initialStatus,
-        req.user!.id,
+      const invoiceNo = await nextSequenceNo(db, 'fee_invoices', 'invoice_no', req.tenantId!, 'INV');
+      await db.run(
+        `INSERT INTO fee_invoices (
+           id, organization_id, student_id, session_id, structure_id, invoice_no,
+           title, due_date, total_amount, discount_amount, discount_reason, fine_amount, paid_amount, status, created_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, 0, $12, $13)`,
+        [
+          id,
+          req.tenantId,
+          data.studentId,
+          data.sessionId || stu.session_id || null,
+          data.structureId || null,
+          invoiceNo,
+          data.title.trim(),
+          data.dueDate,
+          totalAmt,
+          discAmt,
+          data.discountReason || null,
+          initialStatus,
+          req.user!.id,
+        ],
       );
 
       if (data.structureId) {
-        const structItems = db
-          .prepare(
-            `SELECT fsi.fee_head_id, fh.name AS label, fsi.amount
-             FROM fee_structure_items fsi
-             JOIN fee_heads fh ON fh.id = fsi.fee_head_id
-             WHERE fsi.structure_id = ?`,
-          )
-          .all(data.structureId) as Array<{ fee_head_id: string; label: string; amount: number }>;
-        const insItem = db.prepare('INSERT INTO fee_invoice_items (id, invoice_id, fee_head_id, label, amount) VALUES (?, ?, ?, ?, ?)');
+        const structItems = await db.query<{ fee_head_id: string; label: string; amount: number }>(
+          `SELECT fsi.fee_head_id, fh.name AS label, fsi.amount
+           FROM fee_structure_items fsi
+           JOIN fee_heads fh ON fh.id = fsi.fee_head_id
+           WHERE fsi.structure_id = $1`,
+          [data.structureId],
+        );
+        const insItemSql = 'INSERT INTO fee_invoice_items (id, invoice_id, fee_head_id, label, amount) VALUES ($1, $2, $3, $4, $5)';
         for (const si of structItems) {
-          insItem.run(uuidv4(), id, si.fee_head_id, si.label, si.amount);
+          await db.run(insItemSql, [uuidv4(), id, si.fee_head_id, si.label, si.amount]);
         }
       }
     });
 
-    res.status(201).json({ item: getDb().prepare('SELECT * FROM fee_invoices WHERE id = ?').get(id) });
+    res.status(201).json({ item: await getDb().queryOne('SELECT * FROM fee_invoices WHERE id = $1', [id]) });
   }),
 );
 
 feesRouter.get(
   '/invoices/:id',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
-    const item = db
-      .prepare(
-        `SELECT fi.*,
-                s.first_name || ' ' || s.last_name AS student_name,
-                s.admission_no, s.phone AS student_phone,
-                s.program_id, s.cohort_id,
-                p.name AS program_name, c.name AS cohort_name,
-                ROUND(fi.total_amount - fi.discount_amount + fi.fine_amount - fi.paid_amount, 2) AS balance_amount
-         FROM fee_invoices fi
-         JOIN students s ON s.id = fi.student_id
-         LEFT JOIN academic_programs p ON p.id = s.program_id
-         LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
-         WHERE fi.id = ? AND fi.organization_id = ?`,
-      )
-      .get(req.params.id, req.tenantId);
+    const item = await db.queryOne(
+      `SELECT fi.*,
+              s.first_name || ' ' || s.last_name AS student_name,
+              s.admission_no, s.phone AS student_phone,
+              s.program_id, s.cohort_id,
+              p.name AS program_name, c.name AS cohort_name,
+              ROUND((fi.total_amount - fi.discount_amount + fi.fine_amount - fi.paid_amount)::numeric, 2)::double precision AS balance_amount
+       FROM fee_invoices fi
+       JOIN students s ON s.id = fi.student_id
+       LEFT JOIN academic_programs p ON p.id = s.program_id
+       LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
+       WHERE fi.id = $1 AND fi.organization_id = $2`,
+      [req.params.id, req.tenantId],
+    );
     if (!item) throw new NotFoundError('Fee invoice not found');
 
-    const items = db.prepare('SELECT * FROM fee_invoice_items WHERE invoice_id = ?').all(req.params.id);
-    const payments = db
-      .prepare(
-        `SELECT fp.*, u.full_name AS collected_by_name
-         FROM fee_payments fp
-         LEFT JOIN users u ON u.id = fp.collected_by
-         WHERE fp.invoice_id = ? AND fp.organization_id = ?
-         ORDER BY fp.paid_at DESC`,
-      )
-      .all(req.params.id, req.tenantId);
+    const items = await db.query('SELECT * FROM fee_invoice_items WHERE invoice_id = $1', [req.params.id]);
+    const payments = await db.query(
+      `SELECT fp.*, u.full_name AS collected_by_name
+       FROM fee_payments fp
+       LEFT JOIN users u ON u.id = fp.collected_by
+       WHERE fp.invoice_id = $1 AND fp.organization_id = $2
+       ORDER BY fp.paid_at DESC`,
+      [req.params.id, req.tenantId],
+    );
 
     res.json({ item, items, payments });
   }),
@@ -336,7 +345,7 @@ feesRouter.get(
 feesRouter.patch(
   '/invoices/:id',
   requirePermission('fees.invoices.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       discountAmount: z.number().nonnegative().optional(),
       discountReason: z.string().optional(),
@@ -346,19 +355,15 @@ feesRouter.patch(
     });
     const data = schema.parse(req.body);
     const db = getDb();
-    const inv = db
-      .prepare('SELECT * FROM fee_invoices WHERE id = ? AND organization_id = ?')
-      .get(req.params.id, req.tenantId) as
-      | {
-          id: string;
-          total_amount: number;
-          discount_amount: number;
-          fine_amount: number;
-          paid_amount: number;
-          due_date: string;
-          status: string;
-        }
-      | undefined;
+    const inv = await db.queryOne<{
+      id: string;
+      total_amount: number;
+      discount_amount: number;
+      fine_amount: number;
+      paid_amount: number;
+      due_date: string;
+      status: string;
+    }>('SELECT * FROM fee_invoices WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
     if (!inv) throw new NotFoundError('Fee invoice not found');
 
     const newDiscount = data.discountAmount !== undefined ? roundMoney(data.discountAmount) : inv.discount_amount;
@@ -381,33 +386,35 @@ feesRouter.patch(
       nextStatus = inv.paid_amount >= payable - 0.001 ? 'paid' : inv.paid_amount > 0 ? 'partial' : 'unpaid';
     }
 
-    db.prepare(`
-      UPDATE fee_invoices SET
-        discount_amount = ?,
-        discount_reason = COALESCE(?, discount_reason),
-        fine_amount = ?,
-        due_date = COALESCE(?, due_date),
-        status = ?
-      WHERE id = ? AND organization_id = ?
-    `).run(newDiscount, data.discountReason ?? null, newFine, data.dueDate ?? null, nextStatus, req.params.id, req.tenantId);
+    await db.run(
+      `UPDATE fee_invoices SET
+         discount_amount = $1,
+         discount_reason = COALESCE($2, discount_reason),
+         fine_amount = $3,
+         due_date = COALESCE($4, due_date),
+         status = $5
+       WHERE id = $6 AND organization_id = $7`,
+      [newDiscount, data.discountReason ?? null, newFine, data.dueDate ?? null, nextStatus, req.params.id, req.tenantId],
+    );
 
-    res.json({ item: db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(req.params.id) });
+    res.json({ item: await db.queryOne('SELECT * FROM fee_invoices WHERE id = $1', [req.params.id]) });
   }),
 );
 
 feesRouter.delete(
   '/invoices/:id',
   requirePermission('fees.invoices.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
-    const inv = db
-      .prepare('SELECT id, paid_amount FROM fee_invoices WHERE id = ? AND organization_id = ?')
-      .get(req.params.id, req.tenantId) as { id: string; paid_amount: number } | undefined;
+    const inv = await db.queryOne<{ id: string; paid_amount: number }>(
+      'SELECT id, paid_amount FROM fee_invoices WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
     if (!inv) throw new NotFoundError('Fee invoice not found');
     if (inv.paid_amount > 0) {
       throw new AppError('Cannot delete an invoice with recorded payments', 400, 'HAS_PAYMENTS');
     }
-    db.prepare('DELETE FROM fee_invoices WHERE id = ? AND organization_id = ?').run(req.params.id, req.tenantId);
+    await db.run('DELETE FROM fee_invoices WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
     res.json({ deleted: true });
   }),
 );
@@ -415,7 +422,7 @@ feesRouter.delete(
 feesRouter.post(
   '/invoices/bulk-generate',
   requirePermission('fees.invoices.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       structureId: z.string().min(1),
       cohortId: z.string().min(1),
@@ -424,26 +431,27 @@ feesRouter.post(
     });
     const data = schema.parse(req.body);
 
-    const createdCount = withTransaction((db) => {
-      const structure = db
-        .prepare('SELECT * FROM fee_structures WHERE id = ? AND organization_id = ?')
-        .get(data.structureId, req.tenantId) as { id: string; name: string; total_amount: number; session_id: string } | undefined;
+    const createdCount = await withTransaction(async (db) => {
+      const structure = await db.queryOne<{ id: string; name: string; total_amount: number; session_id: string }>(
+        'SELECT * FROM fee_structures WHERE id = $1 AND organization_id = $2',
+        [data.structureId, req.tenantId],
+      );
       if (!structure) throw new NotFoundError('Fee structure not found');
 
-      assertOrgScoped(db, 'academic_cohorts', data.cohortId, req.tenantId!, 'Cohort');
+      await assertOrgScoped(db, 'academic_cohorts', data.cohortId, req.tenantId!, 'Cohort');
 
-      const structItems = db
-        .prepare(
-          `SELECT fsi.fee_head_id, fh.name AS label, fsi.amount
-           FROM fee_structure_items fsi
-           JOIN fee_heads fh ON fh.id = fsi.fee_head_id
-           WHERE fsi.structure_id = ?`,
-        )
-        .all(structure.id) as Array<{ fee_head_id: string; label: string; amount: number }>;
+      const structItems = await db.query<{ fee_head_id: string; label: string; amount: number }>(
+        `SELECT fsi.fee_head_id, fh.name AS label, fsi.amount
+         FROM fee_structure_items fsi
+         JOIN fee_heads fh ON fh.id = fsi.fee_head_id
+         WHERE fsi.structure_id = $1`,
+        [structure.id],
+      );
 
-      const students = db
-        .prepare("SELECT id FROM students WHERE organization_id = ? AND cohort_id = ? AND status = 'active'")
-        .all(req.tenantId, data.cohortId) as Array<{ id: string }>;
+      const students = await db.query<{ id: string }>(
+        "SELECT id FROM students WHERE organization_id = $1 AND cohort_id = $2 AND status = 'active'",
+        [req.tenantId, data.cohortId],
+      );
 
       if (students.length === 0) {
         throw new AppError('No active students found in the selected section/semester', 400, 'NO_ACTIVE_STUDENTS');
@@ -451,12 +459,11 @@ feesRouter.post(
 
       const existingStudentIds = new Set(
         (
-          db
-            .prepare(
-              `SELECT DISTINCT student_id FROM fee_invoices
-               WHERE organization_id = ? AND structure_id = ? AND status != 'waived'`,
-            )
-            .all(req.tenantId, data.structureId) as Array<{ student_id: string }>
+          await db.query<{ student_id: string }>(
+            `SELECT DISTINCT student_id FROM fee_invoices
+             WHERE organization_id = $1 AND structure_id = $2 AND status != 'waived'`,
+            [req.tenantId, data.structureId],
+          )
         ).map((r) => r.student_id),
       );
       const pendingStudents = students.filter((s) => !existingStudentIds.has(s.id));
@@ -470,19 +477,20 @@ feesRouter.post(
 
       const initialStatus = structure.total_amount <= 0 ? 'paid' : 'unpaid';
       let count = 0;
+      const insItemSql = 'INSERT INTO fee_invoice_items (id, invoice_id, fee_head_id, label, amount) VALUES ($1, $2, $3, $4, $5)';
       for (const stu of pendingStudents) {
         const invId = uuidv4();
-        const invoiceNo = nextSequenceNo(db, 'fee_invoices', 'invoice_no', req.tenantId!, 'INV');
-        db.prepare(`
-          INSERT INTO fee_invoices (
-            id, organization_id, student_id, session_id, structure_id, invoice_no,
-            title, due_date, total_amount, discount_amount, fine_amount, paid_amount, status, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)
-        `).run(invId, req.tenantId, stu.id, structure.session_id, structure.id, invoiceNo, data.title || structure.name, data.dueDate, structure.total_amount, initialStatus, req.user!.id);
+        const invoiceNo = await nextSequenceNo(db, 'fee_invoices', 'invoice_no', req.tenantId!, 'INV');
+        await db.run(
+          `INSERT INTO fee_invoices (
+             id, organization_id, student_id, session_id, structure_id, invoice_no,
+             title, due_date, total_amount, discount_amount, fine_amount, paid_amount, status, created_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, 0, $10, $11)`,
+          [invId, req.tenantId, stu.id, structure.session_id, structure.id, invoiceNo, data.title || structure.name, data.dueDate, structure.total_amount, initialStatus, req.user!.id],
+        );
 
-        const insItem = db.prepare('INSERT INTO fee_invoice_items (id, invoice_id, fee_head_id, label, amount) VALUES (?, ?, ?, ?, ?)');
         for (const si of structItems) {
-          insItem.run(uuidv4(), invId, si.fee_head_id, si.label, si.amount);
+          await db.run(insItemSql, [uuidv4(), invId, si.fee_head_id, si.label, si.amount]);
         }
         count += 1;
       }
@@ -497,33 +505,35 @@ feesRouter.post(
 feesRouter.get(
   '/payments',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const paging = parsePagination(req.query as Record<string, unknown>, 100, 500);
     const db = getDb();
-    const total = (db.prepare('SELECT COUNT(*) AS cnt FROM fee_payments WHERE organization_id = ?').get(req.tenantId) as { cnt: number }).cnt;
-    const items = db
-      .prepare(
-        `WITH paged AS (
-           SELECT fp.*
-           FROM fee_payments fp
-           WHERE fp.organization_id = ?
-           ORDER BY fp.paid_at DESC
-           LIMIT ? OFFSET ?
-         )
-         SELECT p0.*, fi.invoice_no, fi.title AS invoice_title,
-                s.first_name || ' ' || s.last_name AS student_name, s.admission_no,
-                s.program_id, s.cohort_id,
-                p.name AS program_name, c.name AS cohort_name,
-                u.full_name AS collected_by_name
-         FROM paged p0
-         JOIN fee_invoices fi ON fi.id = p0.invoice_id
-         JOIN students s ON s.id = p0.student_id
-         LEFT JOIN academic_programs p ON p.id = s.program_id
-         LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
-         LEFT JOIN users u ON u.id = p0.collected_by
-         ORDER BY p0.paid_at DESC`,
-      )
-      .all(req.tenantId, paging.limit, paging.offset);
+    const total =
+      (await db.queryOne<{ cnt: number }>('SELECT COUNT(*)::int AS cnt FROM fee_payments WHERE organization_id = $1', [
+        req.tenantId,
+      ]))?.cnt ?? 0;
+    const items = await db.query(
+      `WITH paged AS (
+         SELECT fp.*
+         FROM fee_payments fp
+         WHERE fp.organization_id = $1
+         ORDER BY fp.paid_at DESC
+         LIMIT $2 OFFSET $3
+       )
+       SELECT p0.*, fi.invoice_no, fi.title AS invoice_title,
+              s.first_name || ' ' || s.last_name AS student_name, s.admission_no,
+              s.program_id, s.cohort_id,
+              p.name AS program_name, c.name AS cohort_name,
+              u.full_name AS collected_by_name
+       FROM paged p0
+       JOIN fee_invoices fi ON fi.id = p0.invoice_id
+       JOIN students s ON s.id = p0.student_id
+       LEFT JOIN academic_programs p ON p.id = s.program_id
+       LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
+       LEFT JOIN users u ON u.id = p0.collected_by
+       ORDER BY p0.paid_at DESC`,
+      [req.tenantId, paging.limit, paging.offset],
+    );
     res.json(buildPaginatedResponse(items, total, paging));
   }),
 );
@@ -531,7 +541,7 @@ feesRouter.get(
 feesRouter.post(
   '/payments',
   requirePermission('fees.payments.collect'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       invoiceId: z.string().min(1),
       amount: z.number().min(0.01),
@@ -541,20 +551,16 @@ feesRouter.post(
     });
     const data = schema.parse(req.body);
 
-    const result = withTransaction((db) => {
-      const inv = db
-        .prepare('SELECT * FROM fee_invoices WHERE id = ? AND organization_id = ?')
-        .get(data.invoiceId, req.tenantId) as
-        | {
-            id: string;
-            student_id: string;
-            total_amount: number;
-            discount_amount: number;
-            fine_amount: number;
-            paid_amount: number;
-            status: string;
-          }
-        | undefined;
+    const result = await withTransaction(async (db) => {
+      const inv = await db.queryOne<{
+        id: string;
+        student_id: string;
+        total_amount: number;
+        discount_amount: number;
+        fine_amount: number;
+        paid_amount: number;
+        status: string;
+      }>('SELECT * FROM fee_invoices WHERE id = $1 AND organization_id = $2', [data.invoiceId, req.tenantId]);
       if (!inv) throw new NotFoundError('Fee invoice not found');
       if (inv.status === 'waived') throw new AppError('Cannot pay a waived invoice', 400, 'INVOICE_WAIVED');
 
@@ -570,22 +576,23 @@ feesRouter.post(
       }
 
       const paymentId = uuidv4();
-      const receiptNo = nextSequenceNo(db, 'fee_payments', 'receipt_no', req.tenantId!, 'RCPT');
+      const receiptNo = await nextSequenceNo(db, 'fee_payments', 'receipt_no', req.tenantId!, 'RCPT');
 
-      db.prepare(`
-        INSERT INTO fee_payments (
-          id, organization_id, invoice_id, student_id, receipt_no, amount, payment_mode, transaction_ref, remarks, collected_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(paymentId, req.tenantId, inv.id, inv.student_id, receiptNo, payAmt, data.paymentMode, data.transactionRef || null, data.remarks || null, req.user!.id);
+      await db.run(
+        `INSERT INTO fee_payments (
+           id, organization_id, invoice_id, student_id, receipt_no, amount, payment_mode, transaction_ref, remarks, collected_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [paymentId, req.tenantId, inv.id, inv.student_id, receiptNo, payAmt, data.paymentMode, data.transactionRef || null, data.remarks || null, req.user!.id],
+      );
 
       const newPaid = roundMoney(inv.paid_amount + payAmt);
       const newStatus = newPaid >= payable - 0.001 ? 'paid' : 'partial';
 
-      db.prepare('UPDATE fee_invoices SET paid_amount = ?, status = ? WHERE id = ?').run(newPaid, newStatus, inv.id);
+      await db.run('UPDATE fee_invoices SET paid_amount = $1, status = $2 WHERE id = $3', [newPaid, newStatus, inv.id]);
 
       return {
-        payment: db.prepare('SELECT * FROM fee_payments WHERE id = ?').get(paymentId),
-        invoice: db.prepare('SELECT * FROM fee_invoices WHERE id = ?').get(inv.id),
+        payment: await db.queryOne('SELECT * FROM fee_payments WHERE id = $1', [paymentId]),
+        invoice: await db.queryOne('SELECT * FROM fee_invoices WHERE id = $1', [inv.id]),
       };
     });
 
@@ -596,26 +603,25 @@ feesRouter.post(
 feesRouter.get(
   '/payments/:id/receipt',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
-    const payment = db
-      .prepare(
-        `SELECT fp.*, fi.invoice_no, fi.title AS invoice_title, fi.total_amount, fi.discount_amount, fi.fine_amount, fi.paid_amount,
-                s.first_name || ' ' || s.last_name AS student_name, s.admission_no, s.roll_no,
-                p.name AS program_name, c.name AS cohort_name,
-                u.full_name AS collected_by_name
-         FROM fee_payments fp
-         JOIN fee_invoices fi ON fi.id = fp.invoice_id
-         JOIN students s ON s.id = fp.student_id
-         LEFT JOIN academic_programs p ON p.id = s.program_id
-         LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
-         LEFT JOIN users u ON u.id = fp.collected_by
-         WHERE fp.id = ? AND fp.organization_id = ?`,
-      )
-      .get(req.params.id, req.tenantId);
+    const payment = await db.queryOne(
+      `SELECT fp.*, fi.invoice_no, fi.title AS invoice_title, fi.total_amount, fi.discount_amount, fi.fine_amount, fi.paid_amount,
+              s.first_name || ' ' || s.last_name AS student_name, s.admission_no, s.roll_no,
+              p.name AS program_name, c.name AS cohort_name,
+              u.full_name AS collected_by_name
+       FROM fee_payments fp
+       JOIN fee_invoices fi ON fi.id = fp.invoice_id
+       JOIN students s ON s.id = fp.student_id
+       LEFT JOIN academic_programs p ON p.id = s.program_id
+       LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
+       LEFT JOIN users u ON u.id = fp.collected_by
+       WHERE fp.id = $1 AND fp.organization_id = $2`,
+      [req.params.id, req.tenantId],
+    );
 
     if (!payment) throw new NotFoundError('Payment receipt not found');
-    const org = db.prepare('SELECT * FROM organizations WHERE id = ?').get(req.tenantId) as OrganizationRow;
+    const org = (await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [req.tenantId]))!;
     res.json({ receipt: payment, branding: formatDualBranding(org) });
   }),
 );
@@ -623,46 +629,45 @@ feesRouter.get(
 feesRouter.get(
   '/defaulters',
   requirePermission(...FEE_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const paging = parsePagination(req.query as Record<string, unknown>, 100, 500);
     const db = getDb();
     const today = getLocalToday();
-    const total = (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM fee_invoices fi
-           WHERE fi.organization_id = ?
+    const total =
+      (
+        await db.queryOne<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM fee_invoices fi
+           WHERE fi.organization_id = $1
              AND fi.status IN ('unpaid', 'partial', 'overdue')
-             AND (fi.due_date < ? OR fi.status = 'overdue')
+             AND (fi.due_date < $2 OR fi.status = 'overdue')
              AND (fi.total_amount - fi.discount_amount + fi.fine_amount - fi.paid_amount) > 0`,
+          [req.tenantId, today],
         )
-        .get(req.tenantId, today) as { cnt: number }
-    ).cnt;
-    const items = db
-      .prepare(
-        `WITH paged AS (
-           SELECT fi.*
-           FROM fee_invoices fi
-           WHERE fi.organization_id = ?
-             AND fi.status IN ('unpaid', 'partial', 'overdue')
-             AND (fi.due_date < ? OR fi.status = 'overdue')
-             AND (fi.total_amount - fi.discount_amount + fi.fine_amount - fi.paid_amount) > 0
-           ORDER BY fi.due_date ASC
-           LIMIT ? OFFSET ?
-         )
-         SELECT p0.*,
-                s.first_name || ' ' || s.last_name AS student_name,
-                s.admission_no, s.phone AS student_phone,
-                s.program_id, s.cohort_id,
-                p.name AS program_name, c.name AS cohort_name,
-                ROUND(p0.total_amount - p0.discount_amount + p0.fine_amount - p0.paid_amount, 2) AS balance_amount
-         FROM paged p0
-         JOIN students s ON s.id = p0.student_id
-         LEFT JOIN academic_programs p ON p.id = s.program_id
-         LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
-         ORDER BY p0.due_date ASC`,
-      )
-      .all(req.tenantId, today, paging.limit, paging.offset);
+      )?.cnt ?? 0;
+    const items = await db.query(
+      `WITH paged AS (
+         SELECT fi.*
+         FROM fee_invoices fi
+         WHERE fi.organization_id = $1
+           AND fi.status IN ('unpaid', 'partial', 'overdue')
+           AND (fi.due_date < $2 OR fi.status = 'overdue')
+           AND (fi.total_amount - fi.discount_amount + fi.fine_amount - fi.paid_amount) > 0
+         ORDER BY fi.due_date ASC
+         LIMIT $3 OFFSET $4
+       )
+       SELECT p0.*,
+              s.first_name || ' ' || s.last_name AS student_name,
+              s.admission_no, s.phone AS student_phone,
+              s.program_id, s.cohort_id,
+              p.name AS program_name, c.name AS cohort_name,
+              ROUND((p0.total_amount - p0.discount_amount + p0.fine_amount - p0.paid_amount)::numeric, 2)::double precision AS balance_amount
+       FROM paged p0
+       JOIN students s ON s.id = p0.student_id
+       LEFT JOIN academic_programs p ON p.id = s.program_id
+       LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
+       ORDER BY p0.due_date ASC`,
+      [req.tenantId, today, paging.limit, paging.offset],
+    );
     res.json(buildPaginatedResponse(items, total, paging));
   }),
 );

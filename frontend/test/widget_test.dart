@@ -7,6 +7,7 @@ import 'package:elvyntra_educrm/core/auth/edu_permissions.dart';
 import 'package:elvyntra_educrm/core/branding/institution_vocabulary.dart';
 import 'package:elvyntra_educrm/core/config/app_config.dart';
 import 'package:elvyntra_educrm/core/config/brand_config.g.dart';
+import 'package:elvyntra_educrm/core/network/api_client.dart';
 import 'package:elvyntra_educrm/features/auth/login_screen.dart';
 import 'package:elvyntra_educrm/features/users/users_and_access_screen.dart';
 import 'package:elvyntra_educrm/shared/widgets/app_shell.dart';
@@ -26,6 +27,16 @@ class _TestAuthNotifier extends AuthNotifier {
 }
 
 void _noopPage(int _) {}
+
+class _FakeOtpApiClient extends ApiClient {
+  @override
+  Future<Map<String, dynamic>> post(String path, {dynamic data}) async {
+    return {
+      'message': 'If an active account exists for this email, a 6-digit OTP has been sent.',
+      'resendCooldownSeconds': 150,
+    };
+  }
+}
 
 void main() {
   test('InstitutionVocabulary adapts labels for School vs College', () {
@@ -199,7 +210,7 @@ void main() {
     );
 
     expect(find.text('Dashboard'), findsOneWidget);
-    expect(find.text('Academics & Timetable'), findsOneWidget);
+    expect(find.text('Academics'), findsOneWidget);
     expect(find.text('Attendance'), findsOneWidget);
     expect(find.text('Fees & Receipts'), findsNothing);
     expect(find.text('Users & Access'), findsNothing);
@@ -635,5 +646,88 @@ void main() {
       },
     );
     expect(bytes.isNotEmpty, isTrue);
+  });
+
+  testWidgets('LoginScreen and Avatar menu expose Forgot Password 6-digit OTP flow', (tester) async {
+    final seedState = AuthState(
+      initialized: true,
+      vendor: VendorBranding.defaults(),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('login_otp_scope'),
+        overrides: [
+          authProvider.overrideWith(() => _TestAuthNotifier(seedState)),
+          apiClientProvider.overrideWithValue(_FakeOtpApiClient()),
+        ],
+        child: const MaterialApp(home: LoginScreen()),
+      ),
+    );
+    expect(find.byKey(const Key('login_forgot_password_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('login_forgot_password_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Forgot Password (Email OTP)'), findsOneWidget);
+    expect(find.text('Already have an OTP?'), findsNothing);
+    expect(find.byKey(const Key('forgot_send_otp_btn')), findsOneWidget);
+
+    // Send OTP -> transitions to Step 2 with 2.5m (2:30) resend cooldown timer
+    await tester.enterText(
+      find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first,
+      'admin@springfield.edu',
+    );
+    await tester.tap(find.byKey(const Key('forgot_send_otp_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter 6-Digit OTP'), findsOneWidget);
+    expect(find.text('Resend 6-digit OTP in 2:30'), findsOneWidget);
+    final resendBtnInitial = tester.widget<TextButton>(find.byKey(const Key('forgot_resend_otp_btn')));
+    expect(resendBtnInitial.onPressed, isNull);
+
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text('Resend 6-digit OTP in 2:00'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 120));
+    expect(find.text('Resend 6-digit OTP'), findsOneWidget);
+    final resendBtnReady = tester.widget<TextButton>(find.byKey(const Key('forgot_resend_otp_btn')));
+    expect(resendBtnReady.onPressed, isNotNull);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    final authedState = AuthState(
+      initialized: true,
+      token: 'tok',
+      vendor: VendorBranding.defaults(),
+      user: const UserModel(
+        id: 'u1',
+        email: 'admin@springfield.edu',
+        fullName: 'SPS Admin',
+        role: 'org_admin',
+      ),
+      activeOrg: TenantBranding.fromJson({
+        'id': 'org-sps',
+        'code': 'SPS',
+        'name': 'Springfield School',
+        'crmTitle': 'SPS CRM',
+        'institutionType': 'school',
+      }),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('shell_otp_scope'),
+        overrides: [authProvider.overrideWith(() => _TestAuthNotifier(authedState))],
+        child: const MaterialApp(
+          home: AppShell(currentLocation: '/dashboard', child: Text('Dashboard')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('user_avatar_menu')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('menu_forgot_password_otp')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('menu_forgot_password_otp')));
+    await tester.pumpAndSettle();
+    expect(find.text('Forgot Password (Email OTP)'), findsOneWidget);
+    expect(find.text('admin@springfield.edu'), findsWidgets);
   });
 }

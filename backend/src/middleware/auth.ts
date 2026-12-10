@@ -34,34 +34,37 @@ export function extractBearerToken(req: Request): string | null {
   return null;
 }
 
-export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const token = extractBearerToken(req);
   if (!token) {
     return next(new UnauthorizedError('Missing Bearer authentication token'));
   }
 
+  let decoded: JwtPayload;
   try {
-    const decoded = jwt.verify(token, env.jwtSecret) as JwtPayload;
+    decoded = jwt.verify(token, env.jwtSecret) as JwtPayload;
+  } catch {
+    return next(new UnauthorizedError('Invalid or expired authentication token'));
+  }
+
+  try {
     const db = getDb();
-    const row = db
-      .prepare(
-        `SELECT id, organization_id, branch_id, email, full_name, role, modules_json, permissions_json, is_active, token_version
-         FROM users WHERE id = ?`,
-      )
-      .get(decoded.sub) as
-      | {
-          id: string;
-          organization_id: string | null;
-          branch_id: string | null;
-          email: string;
-          full_name: string;
-          role: UserRole;
-          modules_json: string | null;
-          permissions_json: string | null;
-          is_active: number;
-          token_version: number;
-        }
-      | undefined;
+    const row = await db.queryOne<{
+      id: string;
+      organization_id: string | null;
+      branch_id: string | null;
+      email: string;
+      full_name: string;
+      role: UserRole;
+      modules_json: string | null;
+      permissions_json: string | null;
+      is_active: number;
+      token_version: number;
+    }>(
+      `SELECT id, organization_id, branch_id, email, full_name, role, modules_json, permissions_json, is_active, token_version
+       FROM users WHERE id = $1`,
+      [decoded.sub],
+    );
 
     if (!row || row.is_active !== 1) {
       return next(new UnauthorizedError('User account is inactive or missing'));
@@ -72,9 +75,9 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
     }
 
     if (row.role !== 'super_admin' && row.organization_id) {
-      const org = db
-        .prepare('SELECT status FROM organizations WHERE id = ?')
-        .get(row.organization_id) as { status: string } | undefined;
+      const org = await db.queryOne<{ status: string }>('SELECT status FROM organizations WHERE id = $1', [
+        row.organization_id,
+      ]);
       if (!org || org.status !== 'active') {
         return next(new UnauthorizedError('Organization account is suspended or missing'));
       }
@@ -95,7 +98,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
 
     req.user = authUser;
     next();
-  } catch {
-    next(new UnauthorizedError('Invalid or expired authentication token'));
+  } catch (err) {
+    next(err);
   }
 }

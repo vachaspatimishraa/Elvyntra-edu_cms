@@ -402,7 +402,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                   Text(
                     'This will permanently delete "${org['name']}" ($code) along with ALL its staff logins, '
                     'students, guardians, uploaded documents, fee invoices, receipts, attendance, and payroll history.',
-                    style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w600),
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 10),
                   const Text('Tip: If you only want to stop customer access while retaining records, use "Suspend" instead.'),
@@ -420,7 +420,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+                style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface, foregroundColor: Theme.of(context).colorScheme.surface),
                 onPressed: matches ? () => Navigator.pop(ctx, true) : null,
                 child: const Text('Delete Permanently'),
               ),
@@ -638,7 +638,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                           if (_orgs.length > 1)
                             IconButton(
                               tooltip: 'Delete Organization Account',
-                              icon: const Icon(Icons.delete_outline, color: Color(0xFFB91C1C)),
+                              icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
                               onPressed: () => _deleteOrgDialog(o),
                             ),
                         ],

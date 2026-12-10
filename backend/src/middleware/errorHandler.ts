@@ -64,8 +64,8 @@ export function errorHandler(
   }
 
   if (err && typeof err === 'object' && 'code' in err) {
-    const sqliteCode = String((err as { code?: unknown }).code || '');
-    if (sqliteCode === 'SQLITE_CONSTRAINT_UNIQUE') {
+    const pgCode = String((err as { code?: unknown }).code || '');
+    if (pgCode === '23505' || pgCode === 'SQLITE_CONSTRAINT_UNIQUE') {
       res.status(409).json({
         error: {
           code: 'DUPLICATE_ENTRY',
@@ -74,7 +74,13 @@ export function errorHandler(
       });
       return;
     }
-    if (sqliteCode === 'SQLITE_CONSTRAINT_FOREIGNKEY' || sqliteCode === 'SQLITE_CONSTRAINT_CHECK') {
+    if (
+      pgCode === '23503' ||
+      pgCode === '23514' ||
+      pgCode === '23502' ||
+      pgCode === 'SQLITE_CONSTRAINT_FOREIGNKEY' ||
+      pgCode === 'SQLITE_CONSTRAINT_CHECK'
+    ) {
       res.status(400).json({
         error: {
           code: 'CONSTRAINT_VIOLATION',

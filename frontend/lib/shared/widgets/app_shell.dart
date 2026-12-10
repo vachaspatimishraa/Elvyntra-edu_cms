@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/auth/auth_models.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/theme/theme_provider.dart';
+import '../../features/auth/widgets/forgot_password_dialog.dart';
 import 'ui_kit.dart';
 
 class NavDestination {
@@ -220,9 +221,15 @@ class AppShell extends ConsumerWidget {
         ),
         NavDestination(
           route: '/academics',
-          label: 'Academics & Timetable',
+          label: 'Academics',
           icon: Icons.school_outlined,
           visibleFor: (u) => u.canViewAcademics,
+        ),
+        NavDestination(
+          route: '/exams',
+          label: 'Exams & Admit Cards',
+          icon: Icons.assignment_outlined,
+          visibleFor: (u) => u.canViewExams,
         ),
         NavDestination(
           route: '/students',
@@ -474,6 +481,14 @@ class AppShell extends ConsumerWidget {
                   ref.read(themeModeProvider.notifier).toggle();
                 } else if (val == 'change_password') {
                   _showResetPasswordDialog(context, ref, user);
+                } else if (val == 'forgot_password_otp') {
+                  showForgotPasswordOtpDialog(
+                    context,
+                    ref,
+                    initialEmail: user.email,
+                    lockEmail: true,
+                    logoutOnSuccess: true,
+                  );
                 } else if (val == 'logout') {
                   ref.read(authProvider.notifier).logout();
                 }
@@ -531,9 +546,12 @@ class AppShell extends ConsumerWidget {
                     children: [
                       Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 18),
                       const SizedBox(width: 8),
-                      Text(
-                        isDark ? 'Light Mode' : 'Dark Mode',
-                        style: const TextStyle(fontWeight: FontWeight.w500),
+                      Flexible(
+                        child: Text(
+                          isDark ? 'Light Mode' : 'Dark Mode',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w500),
+                        ),
                       ),
                     ],
                   ),
@@ -544,19 +562,45 @@ class AppShell extends ConsumerWidget {
                     children: [
                       Icon(Icons.lock_reset_outlined, size: 18),
                       SizedBox(width: 8),
-                      Text('Reset Password', style: TextStyle(fontWeight: FontWeight.w500)),
+                      Flexible(
+                        child: Text(
+                          'Reset Password',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                      ),
                     ],
                   ),
                 ),
                 const PopupMenuItem<String>(
+                  key: Key('menu_forgot_password_otp'),
+                  value: 'forgot_password_otp',
+                  child: Row(
+                    children: [
+                      Icon(Icons.mark_email_read_outlined, size: 18),
+                      SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Forgot Password (OTP)',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuItem<String>(
                   value: 'logout',
                   child: Row(
                     children: [
-                      Icon(Icons.logout, size: 18, color: Color(0xFFB91C1C)),
-                      SizedBox(width: 8),
-                      Text(
-                        'Logout',
-                        style: TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w600),
+                      Icon(Icons.logout, size: 18, color: Theme.of(context).colorScheme.onSurface),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Logout',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ],
                   ),

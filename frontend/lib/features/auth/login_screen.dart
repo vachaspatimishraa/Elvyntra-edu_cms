@@ -5,6 +5,7 @@ import '../../core/auth/auth_provider.dart';
 import '../../core/config/brand_config.g.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
+import 'widgets/forgot_password_dialog.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -55,7 +56,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 fit: StackFit.expand,
                 children: [
                   Image.asset(BrandConfig.loginBannerAsset, fit: BoxFit.cover),
-                  Container(color: Colors.black.withValues(alpha: 0.45)),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          const Color(0xFF040A06).withValues(alpha: 0.88),
+                          const Color(0xFF0E3A1E).withValues(alpha: 0.82),
+                        ],
+                      ),
+                    ),
+                  ),
                   LayoutBuilder(
                     builder: (_, constraints) => SingleChildScrollView(
                       padding: const EdgeInsets.all(36),
@@ -174,7 +186,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 18),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                key: const Key('login_forgot_password_btn'),
+                                onPressed: auth.loading
+                                    ? null
+                                    : () => showForgotPasswordOtpDialog(
+                                          context,
+                                          ref,
+                                          initialEmail: _emailCtrl.text.trim(),
+                                        ),
+                                child: const Text('Forgot Password?'),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
                             if (auth.hasCachedSession) ...[
                               Container(
                                 padding: const EdgeInsets.all(10),

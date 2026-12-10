@@ -379,7 +379,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface, foregroundColor: Theme.of(context).colorScheme.surface),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
@@ -481,7 +481,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
                             label: const Text('Edit'),
                           ),
                           OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB91C1C)),
+                            style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
                             onPressed: () async {
                               final deleted = await _confirmAndDeleteEmployee(emp);
                               if (deleted && ctx.mounted) Navigator.pop(ctx);
@@ -680,8 +680,8 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
                     maxColumns: 4,
                     children: [
                       KpiCard(title: 'Total Staff', value: '${_employees.length}', icon: Icons.badge_outlined),
-                      KpiCard(title: 'Teaching / Faculty', value: '$teachingCount', icon: Icons.school_outlined, color: const Color(0xFF0F766E)),
-                      KpiCard(title: 'Non-Teaching', value: '$nonTeachingCount', icon: Icons.work_outline, color: const Color(0xFF1D4ED8)),
+                      KpiCard(title: 'Teaching / Faculty', value: '$teachingCount', icon: Icons.school_outlined, color: const Color(0xFF16A34A)),
+                      KpiCard(title: 'Non-Teaching', value: '$nonTeachingCount', icon: Icons.work_outline, color: const Color(0xFF166534)),
                       KpiCard(title: 'Docs Verified', value: '$verifiedDocsTotal / $allDocsTotal', icon: Icons.verified_outlined, color: const Color(0xFF15803D)),
                     ],
                   ),
@@ -807,7 +807,7 @@ class _EmployeesScreenState extends ConsumerState<EmployeesScreen> {
                       ),
                       IconButton(
                         tooltip: 'Delete Employee',
-                        icon: const Icon(Icons.delete_outline, size: 19, color: Color(0xFFB91C1C)),
+                        icon: Icon(Icons.delete_outline, size: 19, color: Theme.of(context).colorScheme.onSurface),
                         onPressed: () => _confirmAndDeleteEmployee(e),
                       ),
                     ],

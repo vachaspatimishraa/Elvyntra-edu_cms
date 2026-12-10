@@ -127,7 +127,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       value: '${kpis['activeEmployees'] ?? 0}',
                       subtitle: '${kpis['pendingLeaves'] ?? 0} pending leaves',
                       icon: Icons.badge_outlined,
-                      color: const Color(0xFF0F766E),
+                      color: const Color(0xFF16A34A),
                     ),
                   if (showFees && kpis['feeCollected'] != null)
                     KpiCard(
@@ -145,7 +145,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           ? 'Today Att: ${stuAtt['present'] ?? 0}/${stuAtt['marked'] ?? 0} Stu • ${empAtt['present'] ?? 0}/${empAtt['marked'] ?? 0} Staff'
                           : null,
                       icon: Icons.folder_copy_outlined,
-                      color: const Color(0xFFB45309),
+                      color: const Color(0xFF166534),
                     ),
                 ],
               )

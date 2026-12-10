@@ -188,9 +188,12 @@ class UserModel {
   bool get canManageUsers => isAdmin || hasPermission(EduPermissions.usersManage);
   bool get canManageOrgs => isSuperAdmin;
   bool get canManageAcademics => hasPermission(EduPermissions.academicsManage);
-  bool get canManageTimetable => hasPermission(EduPermissions.timetableManage);
   bool get canViewAcademics =>
-      hasPermission(EduPermissions.academicsView) || canManageAcademics || canManageTimetable;
+      hasPermission(EduPermissions.academicsView) || canManageAcademics;
+  bool get canManageExams => hasPermission(EduPermissions.examsManage);
+  bool get canManageAdmitCards => hasPermission(EduPermissions.admitCardsManage) || canManageExams;
+  bool get canViewExams =>
+      hasPermission(EduPermissions.examsView) || canManageExams || canManageAdmitCards || canViewAcademics;
   bool get canManageLeads => hasPermission(EduPermissions.leadsManage);
   bool get canPromoteLeads => hasPermission(EduPermissions.leadsPromote) || canManageLeads;
   bool get canViewLeads => hasPermission(EduPermissions.leadsView) || canManageLeads || canPromoteLeads;

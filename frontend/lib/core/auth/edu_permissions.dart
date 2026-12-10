@@ -3,7 +3,7 @@ import 'auth_models.dart';
 enum EduModule {
   leads('leads', 'Leads CRM', 'Prospective inquiries, counseling & follow-up calls'),
   admissions('admissions', 'Admissions', 'Applications, approvals & student enrollment'),
-  academics('academics', 'Academics & Timetable', 'Classes/Courses, sections/semesters & timetable'),
+  academics('academics', 'Academics', 'Classes/Courses, sections/semesters & subjects'),
   students('students', 'Students & Docs', 'Student directory, guardians & document verification'),
   fees('fees', 'Fees & Receipts', 'Fee structures, invoices, payments & defaulters'),
   hr('hr', 'HR, Employees, Attendance & Payroll', 'Employees, employee docs, attendance, leaves & payroll'),
@@ -40,10 +40,12 @@ abstract final class EduPermissions {
   static const String admissionsManage = 'admissions.manage';
   static const String admissionsConvert = 'admissions.convert';
 
-  // Academics
+  // Academics & Exams
   static const String academicsView = 'academics.view';
   static const String academicsManage = 'academics.manage';
-  static const String timetableManage = 'timetable.manage';
+  static const String examsView = 'exams.view';
+  static const String examsManage = 'exams.manage';
+  static const String admitCardsManage = 'admit_cards.manage';
 
   // Students & Docs
   static const String studentsView = 'students.view';
@@ -89,9 +91,11 @@ abstract final class EduPermissions {
     EduPermissionDef(admissionsManage, EduModule.admissions, 'Approve & Manage Applications'),
     EduPermissionDef(admissionsConvert, EduModule.admissions, 'Enroll Applicant as Student'),
 
-    EduPermissionDef(academicsView, EduModule.academics, 'View Classes/Courses & Timetable'),
-    EduPermissionDef(academicsManage, EduModule.academics, 'Manage Programs & Subjects'),
-    EduPermissionDef(timetableManage, EduModule.academics, 'Manage Timetable Slots'),
+    EduPermissionDef(academicsView, EduModule.academics, 'View Classes/Courses & Subjects'),
+    EduPermissionDef(academicsManage, EduModule.academics, 'Manage Programs, Sections & Subjects'),
+    EduPermissionDef(examsView, EduModule.academics, 'View Exams, Exam Timetable & Admit Cards'),
+    EduPermissionDef(examsManage, EduModule.academics, 'Create & Manage Exams and Exam Timetable'),
+    EduPermissionDef(admitCardsManage, EduModule.academics, 'Generate & Manage Admit Cards'),
 
     EduPermissionDef(studentsView, EduModule.students, 'View Students'),
     EduPermissionDef(studentsManage, EduModule.students, 'Add & Edit Students'),
@@ -140,7 +144,6 @@ abstract final class EduPermissions {
     admissionsManage: [admissionsView],
     admissionsConvert: [admissionsView],
     academicsManage: [academicsView],
-    timetableManage: [academicsView],
     studentsManage: [studentsView],
     studentsDocsView: [studentsView],
     studentsDocsManage: [studentsDocsView, studentsView],

@@ -1,4 +1,4 @@
-PRAGMA foreign_keys = ON;
+-- Elvyntra EduCRM PostgreSQL Schema
 
 CREATE TABLE IF NOT EXISTS organizations (
   id TEXT PRIMARY KEY,
@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS organizations (
   affiliation_board TEXT,
   custom_domain TEXT UNIQUE,
   logo_path TEXT,
-  primary_color TEXT NOT NULL DEFAULT '#1E40AF',
-  accent_color TEXT NOT NULL DEFAULT '#0EA5E9',
+  primary_color TEXT NOT NULL DEFAULT '#15803D',
+  accent_color TEXT NOT NULL DEFAULT '#22C55E',
   receipt_footer TEXT,
   show_vendor_branding INTEGER NOT NULL DEFAULT 1,
   email TEXT,
@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS organizations (
   address TEXT,
   website TEXT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS branches (
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS branches (
   phone TEXT,
   email TEXT,
   address TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, code)
 );
 
@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS academic_sessions (
   start_date TEXT NOT NULL,
   end_date TEXT NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, name)
 );
 
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   token_version INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS employees (
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS employees (
   account_number_masked TEXT,
   ifsc_or_routing TEXT,
   tax_id TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, employee_code)
 );
 
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS academic_programs (
   program_kind TEXT NOT NULL CHECK (program_kind IN ('school_class', 'college_course')),
   duration_label TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, code)
 );
 
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS academic_cohorts (
   cohort_kind TEXT NOT NULL CHECK (cohort_kind IN ('section', 'semester_batch')),
   capacity INTEGER NOT NULL DEFAULT 60,
   class_teacher_id TEXT REFERENCES employees(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS subjects (
@@ -120,12 +120,13 @@ CREATE TABLE IF NOT EXISTS subjects (
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   program_id TEXT NOT NULL REFERENCES academic_programs(id) ON DELETE CASCADE,
   cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
+  academic_year TEXT,
   name TEXT NOT NULL,
   code TEXT NOT NULL,
   credits INTEGER NOT NULL DEFAULT 1,
   subject_type TEXT NOT NULL DEFAULT 'core' CHECK (subject_type IN ('core', 'elective', 'lab')),
   teacher_id TEXT REFERENCES employees(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, code)
 );
 
@@ -140,7 +141,7 @@ CREATE TABLE IF NOT EXISTS timetable_slots (
   start_time TEXT NOT NULL,
   end_time TEXT NOT NULL,
   room_no TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS students (
@@ -170,7 +171,7 @@ CREATE TABLE IF NOT EXISTS students (
   previous_score TEXT,
   admission_date TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'alumni', 'transferred', 'suspended')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, admission_no)
 );
 
@@ -184,7 +185,7 @@ CREATE TABLE IF NOT EXISTS student_guardians (
   email TEXT,
   occupation TEXT,
   is_primary INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS admission_inquiries (
@@ -220,8 +221,8 @@ CREATE TABLE IF NOT EXISTS admission_inquiries (
   notes TEXT,
   expected_joining_date TEXT,
   converted_student_id TEXT REFERENCES students(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  updated_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, inquiry_no)
 );
 
@@ -233,7 +234,7 @@ CREATE TABLE IF NOT EXISTS inquiry_followups (
   channel TEXT NOT NULL DEFAULT 'call' CHECK (channel IN ('call', 'visit', 'email', 'whatsapp')),
   summary TEXT NOT NULL,
   next_followup_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -253,7 +254,7 @@ CREATE TABLE IF NOT EXISTS documents (
   verified_at TEXT,
   expiry_date TEXT,
   uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS fee_heads (
@@ -262,7 +263,7 @@ CREATE TABLE IF NOT EXISTS fee_heads (
   name TEXT NOT NULL,
   code TEXT NOT NULL,
   description TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, code)
 );
 
@@ -274,15 +275,15 @@ CREATE TABLE IF NOT EXISTS fee_structures (
   cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
   frequency TEXT NOT NULL CHECK (frequency IN ('one_time', 'monthly', 'quarterly', 'semester', 'annual')),
-  total_amount REAL NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS fee_structure_items (
   id TEXT PRIMARY KEY,
   structure_id TEXT NOT NULL REFERENCES fee_structures(id) ON DELETE CASCADE,
   fee_head_id TEXT NOT NULL REFERENCES fee_heads(id) ON DELETE CASCADE,
-  amount REAL NOT NULL CHECK (amount >= 0)
+  amount DOUBLE PRECISION NOT NULL CHECK (amount >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS fee_invoices (
@@ -294,14 +295,14 @@ CREATE TABLE IF NOT EXISTS fee_invoices (
   invoice_no TEXT NOT NULL,
   title TEXT NOT NULL,
   due_date TEXT NOT NULL,
-  total_amount REAL NOT NULL CHECK (total_amount >= 0),
-  discount_amount REAL NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
+  total_amount DOUBLE PRECISION NOT NULL CHECK (total_amount >= 0),
+  discount_amount DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
   discount_reason TEXT,
-  fine_amount REAL NOT NULL DEFAULT 0 CHECK (fine_amount >= 0),
-  paid_amount REAL NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
+  fine_amount DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (fine_amount >= 0),
+  paid_amount DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
   status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'partial', 'paid', 'overdue', 'waived')),
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, invoice_no)
 );
 
@@ -310,7 +311,7 @@ CREATE TABLE IF NOT EXISTS fee_invoice_items (
   invoice_id TEXT NOT NULL REFERENCES fee_invoices(id) ON DELETE CASCADE,
   fee_head_id TEXT REFERENCES fee_heads(id) ON DELETE SET NULL,
   label TEXT NOT NULL,
-  amount REAL NOT NULL CHECK (amount >= 0)
+  amount DOUBLE PRECISION NOT NULL CHECK (amount >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS fee_payments (
@@ -319,12 +320,12 @@ CREATE TABLE IF NOT EXISTS fee_payments (
   invoice_id TEXT NOT NULL REFERENCES fee_invoices(id) ON DELETE CASCADE,
   student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
   receipt_no TEXT NOT NULL,
-  amount REAL NOT NULL CHECK (amount > 0),
+  amount DOUBLE PRECISION NOT NULL CHECK (amount > 0),
   payment_mode TEXT NOT NULL CHECK (payment_mode IN ('cash', 'upi', 'bank_transfer', 'card', 'cheque')),
   transaction_ref TEXT,
   remarks TEXT,
   collected_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  paid_at TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, receipt_no)
 );
 
@@ -340,7 +341,7 @@ CREATE TABLE IF NOT EXISTS student_attendance (
   status TEXT NOT NULL CHECK (status IN ('present', 'absent', 'late', 'half_day', 'excused')),
   remarks TEXT,
   marked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, cohort_id, student_id, attendance_date, subject_key)
 );
 
@@ -356,7 +357,7 @@ CREATE TABLE IF NOT EXISTS employee_attendance (
   adjustment_type TEXT NOT NULL DEFAULT 'regular' CHECK (adjustment_type IN ('regular', 'backdated', 'advance')),
   adjustment_reason TEXT,
   marked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, employee_id, attendance_date)
 );
 
@@ -367,7 +368,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
   code TEXT NOT NULL,
   annual_quota INTEGER NOT NULL DEFAULT 12,
   is_paid INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, code)
 );
 
@@ -377,8 +378,8 @@ CREATE TABLE IF NOT EXISTS leave_balances (
   employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
   leave_type_id TEXT NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
   year INTEGER NOT NULL,
-  allocated_days REAL NOT NULL DEFAULT 0,
-  used_days REAL NOT NULL DEFAULT 0,
+  allocated_days DOUBLE PRECISION NOT NULL DEFAULT 0,
+  used_days DOUBLE PRECISION NOT NULL DEFAULT 0,
   UNIQUE (employee_id, leave_type_id, year)
 );
 
@@ -389,27 +390,27 @@ CREATE TABLE IF NOT EXISTS leave_requests (
   leave_type_id TEXT NOT NULL REFERENCES leave_types(id) ON DELETE CASCADE,
   start_date TEXT NOT NULL,
   end_date TEXT NOT NULL,
-  days_count REAL NOT NULL CHECK (days_count > 0),
+  days_count DOUBLE PRECISION NOT NULL CHECK (days_count > 0),
   reason TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
   reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   reviewed_at TEXT,
   review_notes TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS salary_structures (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   employee_id TEXT NOT NULL UNIQUE REFERENCES employees(id) ON DELETE CASCADE,
-  basic_salary REAL NOT NULL DEFAULT 0,
-  hra REAL NOT NULL DEFAULT 0,
-  allowances REAL NOT NULL DEFAULT 0,
-  pf_deduction REAL NOT NULL DEFAULT 0,
-  tax_deduction REAL NOT NULL DEFAULT 0,
-  other_deductions REAL NOT NULL DEFAULT 0,
+  basic_salary DOUBLE PRECISION NOT NULL DEFAULT 0,
+  hra DOUBLE PRECISION NOT NULL DEFAULT 0,
+  allowances DOUBLE PRECISION NOT NULL DEFAULT 0,
+  pf_deduction DOUBLE PRECISION NOT NULL DEFAULT 0,
+  tax_deduction DOUBLE PRECISION NOT NULL DEFAULT 0,
+  other_deductions DOUBLE PRECISION NOT NULL DEFAULT 0,
   effective_from TEXT NOT NULL,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS payroll_runs (
@@ -418,12 +419,12 @@ CREATE TABLE IF NOT EXISTS payroll_runs (
   month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
   year INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'finalized', 'paid')),
-  total_gross REAL NOT NULL DEFAULT 0,
-  total_deductions REAL NOT NULL DEFAULT 0,
-  total_net REAL NOT NULL DEFAULT 0,
+  total_gross DOUBLE PRECISION NOT NULL DEFAULT 0,
+  total_deductions DOUBLE PRECISION NOT NULL DEFAULT 0,
+  total_net DOUBLE PRECISION NOT NULL DEFAULT 0,
   generated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   paid_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, month, year)
 );
 
@@ -433,56 +434,19 @@ CREATE TABLE IF NOT EXISTS payroll_items (
   payroll_run_id TEXT NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
   employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
   working_days INTEGER NOT NULL DEFAULT 26,
-  present_days REAL NOT NULL DEFAULT 0,
-  paid_leave_days REAL NOT NULL DEFAULT 0,
-  lop_days REAL NOT NULL DEFAULT 0,
-  basic_salary REAL NOT NULL DEFAULT 0,
-  hra REAL NOT NULL DEFAULT 0,
-  allowances REAL NOT NULL DEFAULT 0,
-  gross_pay REAL NOT NULL DEFAULT 0,
-  statutory_deductions REAL NOT NULL DEFAULT 0,
-  lop_deduction REAL NOT NULL DEFAULT 0,
-  net_pay REAL NOT NULL DEFAULT 0,
+  present_days DOUBLE PRECISION NOT NULL DEFAULT 0,
+  paid_leave_days DOUBLE PRECISION NOT NULL DEFAULT 0,
+  lop_days DOUBLE PRECISION NOT NULL DEFAULT 0,
+  basic_salary DOUBLE PRECISION NOT NULL DEFAULT 0,
+  hra DOUBLE PRECISION NOT NULL DEFAULT 0,
+  allowances DOUBLE PRECISION NOT NULL DEFAULT 0,
+  gross_pay DOUBLE PRECISION NOT NULL DEFAULT 0,
+  statutory_deductions DOUBLE PRECISION NOT NULL DEFAULT 0,
+  lop_deduction DOUBLE PRECISION NOT NULL DEFAULT 0,
+  net_pay DOUBLE PRECISION NOT NULL DEFAULT 0,
   payment_status TEXT NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending', 'paid')),
   payment_ref TEXT,
   paid_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS exams (
-  id TEXT PRIMARY KEY,
-  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  session_id TEXT NOT NULL REFERENCES academic_sessions(id) ON DELETE CASCADE,
-  cohort_id TEXT NOT NULL REFERENCES academic_cohorts(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  exam_type TEXT NOT NULL CHECK (exam_type IN ('unit_test', 'mid_term', 'final', 'practical')),
-  start_date TEXT NOT NULL,
-  end_date TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS exam_subjects (
-  id TEXT PRIMARY KEY,
-  exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-  exam_date TEXT NOT NULL,
-  max_marks REAL NOT NULL DEFAULT 100,
-  passing_marks REAL NOT NULL DEFAULT 35,
-  UNIQUE (exam_id, subject_id)
-);
-
-CREATE TABLE IF NOT EXISTS exam_marks (
-  id TEXT PRIMARY KEY,
-  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  marks_obtained REAL NOT NULL DEFAULT 0,
-  is_absent INTEGER NOT NULL DEFAULT 0,
-  grade TEXT NOT NULL,
-  remarks TEXT,
-  entered_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE (exam_id, subject_id, student_id)
 );
 
 CREATE TABLE IF NOT EXISTS certificates (
@@ -495,7 +459,7 @@ CREATE TABLE IF NOT EXISTS certificates (
   purpose TEXT,
   remarks TEXT,
   issued_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, certificate_no)
 );
 
@@ -511,7 +475,7 @@ CREATE TABLE IF NOT EXISTS notices (
   is_pinned INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT,
   published_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
@@ -525,13 +489,13 @@ CREATE TABLE IF NOT EXISTS notifications (
   reference_type TEXT,
   reference_id TEXT,
   is_read INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
 CREATE TABLE IF NOT EXISTS notification_reads (
   notification_id TEXT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  read_at TEXT NOT NULL DEFAULT (datetime('now')),
+  read_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   PRIMARY KEY (notification_id, user_id)
 );
 
@@ -541,6 +505,74 @@ CREATE TABLE IF NOT EXISTS sequence_counters (
   last_seq INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (organization_id, scope_key)
 );
+
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  otp_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_pwd_reset_otp_email ON password_reset_otps(email, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS exams (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES academic_sessions(id) ON DELETE CASCADE,
+  program_id TEXT NOT NULL REFERENCES academic_programs(id) ON DELETE CASCADE,
+  cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
+  academic_year TEXT,
+  name TEXT NOT NULL,
+  exam_type TEXT NOT NULL CHECK (exam_type IN (
+    'half_yearly', 'annual', 'unit_test', 'pre_board',
+    'ct_1', 'ct_2', 'sessional_1', 'sessional_2', 'mid_sem', 'final_exam', 'practical', 'other'
+  )),
+  start_date TEXT,
+  end_date TEXT,
+  exam_center TEXT,
+  instructions TEXT,
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('draft', 'scheduled', 'completed')),
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE TABLE IF NOT EXISTS exam_timetable_slots (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  exam_date TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  room_no TEXT,
+  max_marks DOUBLE PRECISION NOT NULL DEFAULT 100 CHECK (max_marks > 0),
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  UNIQUE (exam_id, subject_id)
+);
+
+CREATE TABLE IF NOT EXISTS admit_cards (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  admit_card_no TEXT NOT NULL,
+  seat_no TEXT,
+  room_no TEXT,
+  status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('issued', 'revoked')),
+  issued_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  issued_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  UNIQUE (organization_id, admit_card_no),
+  UNIQUE (exam_id, student_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_exams_org_prog ON exams(organization_id, program_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_exam_slots_exam_date ON exam_timetable_slots(exam_id, exam_date ASC, start_time ASC);
+CREATE INDEX IF NOT EXISTS idx_admit_cards_org_exam ON admit_cards(organization_id, exam_id, issued_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_students_org ON students(organization_id, cohort_id, status);
 CREATE INDEX IF NOT EXISTS idx_students_org_created ON students(organization_id, created_at DESC);

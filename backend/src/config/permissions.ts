@@ -15,7 +15,7 @@ export interface ModuleDefinition {
 export const EDU_MODULES: ModuleDefinition[] = [
   { id: 'leads', title: 'Leads CRM', description: 'Prospective inquiries, counseling & follow-up calls' },
   { id: 'admissions', title: 'Admissions', description: 'Applications, approvals & student enrollment' },
-  { id: 'academics', title: 'Academics & Timetable', description: 'Classes/Courses, sections/semesters, subjects & schedules' },
+  { id: 'academics', title: 'Academics', description: 'Classes/Courses, sections/semesters, subjects & exams' },
   { id: 'students', title: 'Students & Docs', description: 'Student profiles, guardians & document verification' },
   { id: 'fees', title: 'Fees & Receipts', description: 'Fee structures, invoices, payments & defaulters' },
   { id: 'hr', title: 'HR, Employees & Payroll', description: 'Employees, employee docs, attendance, leaves & payroll' },
@@ -31,10 +31,12 @@ export const EDU_PERMISSIONS: PermissionDefinition[] = [
   { id: 'admissions.view', module: 'admissions', label: 'View Admission Applications' },
   { id: 'admissions.manage', module: 'admissions', label: 'Approve & Manage Applications' },
   { id: 'admissions.convert', module: 'admissions', label: 'Enroll Applicant as Student' },
-  // Academics
-  { id: 'academics.view', module: 'academics', label: 'View Classes/Courses & Timetable' },
+  // Academics & Exams
+  { id: 'academics.view', module: 'academics', label: 'View Classes/Courses & Subjects' },
   { id: 'academics.manage', module: 'academics', label: 'Manage Programs, Cohorts & Subjects' },
-  { id: 'timetable.manage', module: 'academics', label: 'Manage Timetable Slots' },
+  { id: 'exams.view', module: 'academics', label: 'View Exams, Exam Timetable & Admit Cards' },
+  { id: 'exams.manage', module: 'academics', label: 'Create & Manage Exams and Exam Timetable' },
+  { id: 'admit_cards.manage', module: 'academics', label: 'Generate & Manage Student Admit Cards' },
   // Students & Docs
   { id: 'students.view', module: 'students', label: 'View Students' },
   { id: 'students.manage', module: 'students', label: 'Add, Edit & Delete Students' },

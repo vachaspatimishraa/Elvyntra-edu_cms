@@ -57,7 +57,7 @@ function canReadEntityDocs(user: AuthUser, entityType: string): boolean {
 documentsRouter.get(
   '/',
   requirePermission(...DOC_READ_PERMS),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const entityType = typeof req.query.entityType === 'string' ? req.query.entityType : null;
     const entityId = typeof req.query.entityId === 'string' ? req.query.entityId : null;
     const status = typeof req.query.status === 'string' ? req.query.status : null;
@@ -94,7 +94,7 @@ documentsRouter.get(
       params.push(status);
     }
     sql += ' ORDER BY d.created_at DESC';
-    res.json({ items: getDb().prepare(sql).all(...params) });
+    res.json({ items: await getDb().query(sql, params) });
   }),
 );
 
@@ -102,7 +102,7 @@ documentsRouter.post(
   '/upload',
   requirePermission('students.documents.manage', 'employees.documents.manage'),
   uploadDocumentMiddleware.single('file'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       entityType: z.enum(['student', 'employee']),
       entityId: z.string().min(1),
@@ -136,9 +136,10 @@ documentsRouter.post(
 
     const db = getDb();
     const targetTable = data.entityType === 'student' ? 'students' : 'employees';
-    const targetExists = db
-      .prepare(`SELECT id FROM ${targetTable} WHERE id = ? AND organization_id = ?`)
-      .get(data.entityId, req.tenantId);
+    const targetExists = await db.queryOne(`SELECT id FROM ${targetTable} WHERE id = $1 AND organization_id = $2`, [
+      data.entityId,
+      req.tenantId,
+    ]);
 
     if (!targetExists) {
       unlinkSafe(req.file.path);
@@ -165,44 +166,44 @@ documentsRouter.post(
 
     const id = uuidv4();
     try {
-      db.prepare(`
-        INSERT INTO documents (
-          id, organization_id, entity_type, entity_id, doc_type, title,
-          file_name, stored_path, mime_type, file_size_bytes, verification_status,
-          expiry_date, uploaded_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-      `).run(
-        id,
-        req.tenantId,
-        data.entityType,
-        data.entityId,
-        data.docType.trim(),
-        data.title.trim(),
-        req.file.originalname,
-        finalPath,
-        canonicalMime,
-        req.file.size,
-        data.expiryDate || null,
-        req.user!.id,
+      await db.run(
+        `INSERT INTO documents (
+           id, organization_id, entity_type, entity_id, doc_type, title,
+           file_name, stored_path, mime_type, file_size_bytes, verification_status,
+           expiry_date, uploaded_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11, $12)`,
+        [
+          id,
+          req.tenantId,
+          data.entityType,
+          data.entityId,
+          data.docType.trim(),
+          data.title.trim(),
+          req.file.originalname,
+          finalPath,
+          canonicalMime,
+          req.file.size,
+          data.expiryDate || null,
+          req.user!.id,
+        ],
       );
     } catch (err) {
       unlinkSafe(finalPath);
       throw err;
     }
 
-    res.status(201).json({ item: db.prepare('SELECT * FROM documents WHERE id = ?').get(id) });
+    res.status(201).json({ item: await db.queryOne('SELECT * FROM documents WHERE id = $1', [id]) });
   }),
 );
 
 documentsRouter.get(
   '/:id/download',
   requirePermission(...DOC_READ_PERMS),
-  asyncHandler((req, res) => {
-    const doc = getDb()
-      .prepare('SELECT * FROM documents WHERE id = ? AND organization_id = ?')
-      .get(req.params.id, req.tenantId) as
-      | { entity_type: string; file_name: string; stored_path: string; mime_type: string }
-      | undefined;
+  asyncHandler(async (req, res) => {
+    const doc = await getDb().queryOne<{ entity_type: string; file_name: string; stored_path: string; mime_type: string }>(
+      'SELECT * FROM documents WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
     if (!doc) throw new NotFoundError('Document not found');
     if (!canReadEntityDocs(req.user!, doc.entity_type)) {
       throw new ForbiddenError(`Missing permission to download ${doc.entity_type} document`);
@@ -227,7 +228,7 @@ documentsRouter.get(
 documentsRouter.patch(
   '/:id/verify',
   requirePermission('students.documents.verify', 'employees.documents.verify'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       status: z.enum(['verified', 'rejected']),
       rejectionReason: z.string().optional(),
@@ -238,9 +239,10 @@ documentsRouter.patch(
     }
 
     const db = getDb();
-    const doc = db
-      .prepare('SELECT * FROM documents WHERE id = ? AND organization_id = ?')
-      .get(req.params.id, req.tenantId) as { id: string; entity_type: string } | undefined;
+    const doc = await db.queryOne<{ id: string; entity_type: string }>(
+      'SELECT * FROM documents WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
     if (!doc) throw new NotFoundError('Document not found');
 
     const neededPerm = doc.entity_type === 'student' ? 'students.documents.verify' : 'employees.documents.verify';
@@ -248,34 +250,36 @@ documentsRouter.patch(
       throw new ForbiddenError(`Missing permission: ${neededPerm}`);
     }
 
-    db.prepare(`
-      UPDATE documents SET
-        verification_status = ?,
-        rejection_reason = ?,
-        verified_by = ?,
-        verified_at = datetime('now')
-      WHERE id = ? AND organization_id = ?
-    `).run(data.status, data.status === 'rejected' ? data.rejectionReason!.trim() : null, req.user!.id, req.params.id, req.tenantId);
+    await db.run(
+      `UPDATE documents SET
+         verification_status = $1,
+         rejection_reason = $2,
+         verified_by = $3,
+         verified_at = TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+       WHERE id = $4 AND organization_id = $5`,
+      [data.status, data.status === 'rejected' ? data.rejectionReason!.trim() : null, req.user!.id, req.params.id, req.tenantId],
+    );
 
-    res.json({ item: db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id) });
+    res.json({ item: await db.queryOne('SELECT * FROM documents WHERE id = $1', [req.params.id]) });
   }),
 );
 
 documentsRouter.delete(
   '/:id',
   requirePermission('students.documents.verify', 'employees.documents.verify'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
-    const doc = db
-      .prepare('SELECT id, stored_path, entity_type FROM documents WHERE id = ? AND organization_id = ?')
-      .get(req.params.id, req.tenantId) as { id: string; stored_path: string; entity_type: string } | undefined;
+    const doc = await db.queryOne<{ id: string; stored_path: string; entity_type: string }>(
+      'SELECT id, stored_path, entity_type FROM documents WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
     if (!doc) throw new NotFoundError('Document not found');
     const neededPerm = doc.entity_type === 'student' ? 'students.documents.verify' : 'employees.documents.verify';
     if (!userHasPermission(req.user!, neededPerm)) {
       throw new ForbiddenError(`Missing permission: ${neededPerm}`);
     }
 
-    db.prepare('DELETE FROM documents WHERE id = ? AND organization_id = ?').run(req.params.id, req.tenantId);
+    await db.run('DELETE FROM documents WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
     unlinkSafe(doc.stored_path);
     res.json({ deleted: true });
   }),

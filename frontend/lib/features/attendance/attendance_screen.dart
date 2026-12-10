@@ -531,15 +531,15 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                         if (backCnt > 0)
                           Chip(
                             backgroundColor: Theme.of(context).brightness == Brightness.dark
-                                ? const Color(0xFFF59E0B).withValues(alpha: 0.18)
-                                : const Color(0xFFFFFBEB),
-                            side: const BorderSide(color: Color(0xFFF59E0B)),
+                                ? const Color(0xFF22C55E).withValues(alpha: 0.16)
+                                : const Color(0xFFDCFCE7),
+                            side: const BorderSide(color: Color(0xFF16A34A)),
                             label: Text(
                               'Backdated: $backCnt',
                               style: TextStyle(
                                 color: Theme.of(context).brightness == Brightness.dark
-                                    ? const Color(0xFFFCD34D)
-                                    : const Color(0xFFB45309),
+                                    ? const Color(0xFF4ADE80)
+                                    : const Color(0xFF166534),
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -547,15 +547,15 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                         if (advCnt > 0)
                           Chip(
                             backgroundColor: Theme.of(context).brightness == Brightness.dark
-                                ? const Color(0xFF6366F1).withValues(alpha: 0.18)
-                                : const Color(0xFFEEF2FF),
-                            side: const BorderSide(color: Color(0xFF6366F1)),
+                                ? const Color(0xFF22C55E).withValues(alpha: 0.12)
+                                : const Color(0xFFF1F8F3),
+                            side: const BorderSide(color: Color(0xFF15803D)),
                             label: Text(
                               'Advance: $advCnt',
                               style: TextStyle(
                                 color: Theme.of(context).brightness == Brightness.dark
-                                    ? const Color(0xFFA5B4FC)
-                                    : const Color(0xFF4338CA),
+                                    ? const Color(0xFF86EFAC)
+                                    : const Color(0xFF15803D),
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -721,9 +721,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: Theme.of(context).brightness == Brightness.dark
-                        ? (_isBackdated ? const Color(0xFFF59E0B) : const Color(0xFF6366F1)).withValues(alpha: 0.16)
-                        : (_isBackdated ? const Color(0xFFFFFBEB) : const Color(0xFFEEF2FF)),
-                    border: Border.all(color: _isBackdated ? const Color(0xFFF59E0B) : const Color(0xFF6366F1)),
+                        ? const Color(0xFF22C55E).withValues(alpha: 0.14)
+                        : const Color(0xFFF1F8F3),
+                    border: Border.all(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF22C55E) : const Color(0xFF15803D)),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Column(
@@ -734,8 +734,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                           Icon(
                             _isBackdated ? Icons.history : Icons.upcoming_outlined,
                             color: Theme.of(context).brightness == Brightness.dark
-                                ? (_isBackdated ? const Color(0xFFFCD34D) : const Color(0xFFA5B4FC))
-                                : (_isBackdated ? const Color(0xFFB45309) : const Color(0xFF4338CA)),
+                                ? const Color(0xFF4ADE80)
+                                : const Color(0xFF15803D),
                             size: 20,
                           ),
                           const SizedBox(width: 8),
@@ -746,9 +746,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                                   : 'Future (Advance) Attendance Mode — $_date. Provide a reason why you are adding advance attendance.',
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
-                                color: Theme.of(context).brightness == Brightness.dark
-                                    ? (_isBackdated ? const Color(0xFFFDE68A) : const Color(0xFFC7D2FE))
-                                    : (_isBackdated ? const Color(0xFF92400E) : const Color(0xFF3730A3)),
+                                color: Theme.of(context).colorScheme.onSurface,
                               ),
                             ),
                           ),
@@ -761,7 +759,6 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                           decoration: InputDecoration(
                             isDense: true,
                             filled: true,
-                            fillColor: Colors.white,
                             labelText: _isBackdated ? 'Reason for Previous-Day Attendance *' : 'Reason for Advance Attendance *',
                             hintText: _isBackdated
                                 ? 'e.g. Biometric system offline / Field duty verification'
@@ -781,9 +778,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                   children: [
                     KpiCard(title: 'Total Staff', value: '${_empRoster.length}', icon: Icons.badge_outlined),
                     KpiCard(title: 'Present', value: '$presentCount', icon: Icons.check_circle_outline, color: const Color(0xFF15803D)),
-                    KpiCard(title: 'Absent', value: '$absentCount', icon: Icons.cancel_outlined, color: const Color(0xFFB91C1C)),
-                    KpiCard(title: 'Late / Half Day', value: '$lateHalfCount', icon: Icons.schedule_outlined, color: const Color(0xFFB45309)),
-                    KpiCard(title: 'Leave / Holiday', value: '$leaveHolidayCount', icon: Icons.event_busy_outlined, color: const Color(0xFF1D4ED8)),
+                    KpiCard(title: 'Absent', value: '$absentCount', icon: Icons.cancel_outlined, color: Theme.of(context).colorScheme.onSurface),
+                    KpiCard(title: 'Late / Half Day', value: '$lateHalfCount', icon: Icons.schedule_outlined, color: const Color(0xFF16A34A)),
+                    KpiCard(title: 'Leave / Holiday', value: '$leaveHolidayCount', icon: Icons.event_busy_outlined, color: const Color(0xFF166534)),
                   ],
                 ),
               const SizedBox(height: 12),
@@ -1065,14 +1062,14 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                       if (backDays > 0)
                         Chip(
                           backgroundColor: Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0xFFF59E0B).withValues(alpha: 0.18)
-                              : const Color(0xFFFFFBEB),
-                          side: const BorderSide(color: Color(0xFFF59E0B)),
+                              ? const Color(0xFF22C55E).withValues(alpha: 0.16)
+                              : const Color(0xFFDCFCE7),
+                          side: const BorderSide(color: Color(0xFF16A34A)),
                           label: Text('Backdated: $backDays',
                               style: TextStyle(
                                 color: Theme.of(context).brightness == Brightness.dark
-                                    ? const Color(0xFFFCD34D)
-                                    : const Color(0xFFB45309),
+                                    ? const Color(0xFF4ADE80)
+                                    : const Color(0xFF166534),
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                               )),
@@ -1080,14 +1077,14 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                       if (advDays > 0)
                         Chip(
                           backgroundColor: Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0xFF6366F1).withValues(alpha: 0.18)
-                              : const Color(0xFFEEF2FF),
-                          side: const BorderSide(color: Color(0xFF6366F1)),
+                              ? const Color(0xFF22C55E).withValues(alpha: 0.12)
+                              : const Color(0xFFF1F8F3),
+                          side: const BorderSide(color: Color(0xFF15803D)),
                           label: Text('Advance: $advDays',
                               style: TextStyle(
                                 color: Theme.of(context).brightness == Brightness.dark
-                                    ? const Color(0xFFA5B4FC)
-                                    : const Color(0xFF4338CA),
+                                    ? const Color(0xFF86EFAC)
+                                    : const Color(0xFF15803D),
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                               )),

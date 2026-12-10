@@ -53,9 +53,9 @@ const createOrgSchema = z.object({
 organizationsRouter.get(
   '/',
   requireRoles('super_admin'),
-  asyncHandler((_req, res) => {
+  asyncHandler(async (_req, res) => {
     const db = getDb();
-    const rows = db.prepare('SELECT * FROM organizations ORDER BY created_at DESC').all() as OrganizationRow[];
+    const rows = await db.query<OrganizationRow>('SELECT * FROM organizations ORDER BY created_at DESC');
     res.json({ items: rows.map((r) => formatDualBranding(r).tenant) });
   }),
 );
@@ -78,59 +78,63 @@ organizationsRouter.post(
     const adminPasswordHash =
       data.adminEmail && data.adminPassword ? await bcrypt.hash(data.adminPassword, 10) : null;
 
-    withTransaction((db) => {
-      db.prepare(`
-        INSERT INTO organizations (
-          id, name, code, crm_title, short_name, institution_type, affiliation_board,
-          custom_domain, primary_color, accent_color, receipt_footer, show_vendor_branding,
-          email, phone, address, website, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
-      `).run(
-        orgId,
-        data.name.trim(),
-        data.code.trim().toUpperCase(),
-        data.crmTitle.trim(),
-        data.shortName?.trim() || data.code.trim().toUpperCase(),
-        data.institutionType,
-        data.affiliationBoard || null,
-        data.customDomain?.trim() || null,
-        data.primaryColor || '#1E40AF',
-        data.accentColor || '#0EA5E9',
-        data.receiptFooter || null,
-        data.showVendorBranding === false ? 0 : 1,
-        data.email || null,
-        data.phone || null,
-        data.address || null,
-        data.website || null,
+    await withTransaction(async (db) => {
+      await db.run(
+        `INSERT INTO organizations (
+           id, name, code, crm_title, short_name, institution_type, affiliation_board,
+           custom_domain, primary_color, accent_color, receipt_footer, show_vendor_branding,
+           email, phone, address, website, status
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'active')`,
+        [
+          orgId,
+          data.name.trim(),
+          data.code.trim().toUpperCase(),
+          data.crmTitle.trim(),
+          data.shortName?.trim() || data.code.trim().toUpperCase(),
+          data.institutionType,
+          data.affiliationBoard || null,
+          data.customDomain?.trim() || null,
+          data.primaryColor || '#15803D',
+          data.accentColor || '#22C55E',
+          data.receiptFooter || null,
+          data.showVendorBranding === false ? 0 : 1,
+          data.email || null,
+          data.phone || null,
+          data.address || null,
+          data.website || null,
+        ],
       );
 
-      db.prepare(`
-        INSERT INTO branches (id, organization_id, name, code, is_main, address, phone, email)
-        VALUES (?, ?, 'Main Campus', ?, 1, ?, ?, ?)
-      `).run(branchId, orgId, `${data.code.trim().toUpperCase()}-MAIN`, data.address || null, data.phone || null, data.email || null);
+      await db.run(
+        `INSERT INTO branches (id, organization_id, name, code, is_main, address, phone, email)
+         VALUES ($1, $2, 'Main Campus', $3, 1, $4, $5, $6)`,
+        [branchId, orgId, `${data.code.trim().toUpperCase()}-MAIN`, data.address || null, data.phone || null, data.email || null],
+      );
 
       const year = new Date().getFullYear();
-      db.prepare(`
-        INSERT INTO academic_sessions (id, organization_id, name, start_date, end_date, is_active)
-        VALUES (?, ?, ?, ?, ?, 1)
-      `).run(sessionId, orgId, `${year}-${year + 1}`, `${year}-04-01`, `${year + 1}-03-31`);
+      await db.run(
+        `INSERT INTO academic_sessions (id, organization_id, name, start_date, end_date, is_active)
+         VALUES ($1, $2, $3, $4, $5, 1)`,
+        [sessionId, orgId, `${year}-${year + 1}`, `${year}-04-01`, `${year + 1}-03-31`],
+      );
 
       if (data.adminEmail && adminPasswordHash) {
-        db.prepare(`
-          INSERT INTO users (id, organization_id, branch_id, email, password_hash, full_name, role)
-          VALUES (?, ?, ?, ?, ?, ?, 'org_admin')
-        `).run(
-          uuidv4(),
-          orgId,
-          branchId,
-          data.adminEmail.trim().toLowerCase(),
-          adminPasswordHash,
-          data.adminName || `${data.code.toUpperCase()} Admin`,
+        await db.run(
+          `INSERT INTO users (id, organization_id, branch_id, email, password_hash, full_name, role)
+           VALUES ($1, $2, $3, $4, $5, $6, 'org_admin')`,
+          [
+            uuidv4(),
+            orgId,
+            branchId,
+            data.adminEmail.trim().toLowerCase(),
+            adminPasswordHash,
+            data.adminName || `${data.code.toUpperCase()} Admin`,
+          ],
         );
       }
     });
 
-    const created = getDb().prepare('SELECT * FROM organizations WHERE id = ?').get(orgId) as OrganizationRow;
+    const created = (await getDb().queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [orgId]))!;
     res.status(201).json({ item: formatDualBranding(created).tenant });
   }),
 );
@@ -138,7 +142,7 @@ organizationsRouter.post(
 organizationsRouter.patch(
   '/:id',
   requireRoles('super_admin'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const targetId = req.params.id;
     if (req.user!.role !== 'super_admin' && req.user!.organizationId !== targetId) {
       throw new ForbiddenError('Cannot update another organization');
@@ -149,50 +153,51 @@ organizationsRouter.patch(
     });
     const data = patchSchema.parse(req.body);
     const db = getDb();
-    const existing = db.prepare('SELECT * FROM organizations WHERE id = ?').get(targetId) as OrganizationRow | undefined;
+    const existing = await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [targetId]);
     if (!existing) throw new NotFoundError('Organization not found');
 
     const nextNullable = (val: string | undefined, prev: string | null) =>
       val === undefined ? prev : val.trim() || null;
 
-    db.prepare(`
-      UPDATE organizations SET
-        name = COALESCE(?, name),
-        crm_title = COALESCE(?, crm_title),
-        short_name = ?,
-        institution_type = COALESCE(?, institution_type),
-        affiliation_board = ?,
-        custom_domain = ?,
-        primary_color = COALESCE(?, primary_color),
-        accent_color = COALESCE(?, accent_color),
-        receipt_footer = ?,
-        show_vendor_branding = COALESCE(?, show_vendor_branding),
-        email = ?,
-        phone = ?,
-        address = ?,
-        website = ?,
-        status = COALESCE(?, status)
-      WHERE id = ?
-    `).run(
-      data.name?.trim() ?? null,
-      data.crmTitle?.trim() ?? null,
-      nextNullable(data.shortName, existing.short_name),
-      data.institutionType ?? null,
-      nextNullable(data.affiliationBoard, existing.affiliation_board),
-      nextNullable(data.customDomain, existing.custom_domain),
-      data.primaryColor ?? null,
-      data.accentColor ?? null,
-      nextNullable(data.receiptFooter, existing.receipt_footer),
-      data.showVendorBranding === undefined ? null : data.showVendorBranding ? 1 : 0,
-      nextNullable(data.email, existing.email),
-      nextNullable(data.phone, existing.phone),
-      nextNullable(data.address, existing.address),
-      nextNullable(data.website, existing.website),
-      data.status ?? null,
-      targetId,
+    await db.run(
+      `UPDATE organizations SET
+         name = COALESCE($1, name),
+         crm_title = COALESCE($2, crm_title),
+         short_name = $3,
+         institution_type = COALESCE($4, institution_type),
+         affiliation_board = $5,
+         custom_domain = $6,
+         primary_color = COALESCE($7, primary_color),
+         accent_color = COALESCE($8, accent_color),
+         receipt_footer = $9,
+         show_vendor_branding = COALESCE($10, show_vendor_branding),
+         email = $11,
+         phone = $12,
+         address = $13,
+         website = $14,
+         status = COALESCE($15, status)
+       WHERE id = $16`,
+      [
+        data.name?.trim() ?? null,
+        data.crmTitle?.trim() ?? null,
+        nextNullable(data.shortName, existing.short_name),
+        data.institutionType ?? null,
+        nextNullable(data.affiliationBoard, existing.affiliation_board),
+        nextNullable(data.customDomain, existing.custom_domain),
+        data.primaryColor ?? null,
+        data.accentColor ?? null,
+        nextNullable(data.receiptFooter, existing.receipt_footer),
+        data.showVendorBranding === undefined ? null : data.showVendorBranding ? 1 : 0,
+        nextNullable(data.email, existing.email),
+        nextNullable(data.phone, existing.phone),
+        nextNullable(data.address, existing.address),
+        nextNullable(data.website, existing.website),
+        data.status ?? null,
+        targetId,
+      ],
     );
 
-    const updated = db.prepare('SELECT * FROM organizations WHERE id = ?').get(targetId) as OrganizationRow;
+    const updated = (await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [targetId]))!;
     res.json({ item: formatDualBranding(updated).tenant });
   }),
 );
@@ -200,27 +205,30 @@ organizationsRouter.patch(
 organizationsRouter.delete(
   '/:id',
   requireRoles('super_admin'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const targetId = req.params.id;
     const db = getDb();
-    const existing = db.prepare('SELECT id, code, name, logo_path FROM organizations WHERE id = ?').get(targetId) as
-      | { id: string; code: string; name: string; logo_path: string | null }
-      | undefined;
+    const existing = await db.queryOne<{ id: string; code: string; name: string; logo_path: string | null }>(
+      'SELECT id, code, name, logo_path FROM organizations WHERE id = $1',
+      [targetId],
+    );
     if (!existing) throw new NotFoundError('Organization not found');
 
-    const totalOrgs = (db.prepare('SELECT COUNT(*) as cnt FROM organizations').get() as { cnt: number }).cnt;
+    const totalOrgs = (await db.queryOne<{ cnt: number }>('SELECT COUNT(*)::int AS cnt FROM organizations'))?.cnt ?? 0;
     if (totalOrgs <= 1) {
       throw new AppError('Cannot delete the last remaining organization account', 400, 'CANNOT_DELETE_LAST_ORG');
     }
 
     const docPaths = (
-      db.prepare('SELECT stored_path FROM documents WHERE organization_id = ?').all(targetId) as Array<{ stored_path: string }>
+      await db.query<{ stored_path: string }>('SELECT stored_path FROM documents WHERE organization_id = $1', [targetId])
     ).map((d) => d.stored_path);
 
-    withTransaction((tx) => {
+    await withTransaction(async (tx) => {
       // Preserve super_admin accounts if any were associated with this tenant
-      tx.prepare("UPDATE users SET organization_id = NULL WHERE role = 'super_admin' AND organization_id = ?").run(targetId);
-      tx.prepare('DELETE FROM organizations WHERE id = ?').run(targetId);
+      await tx.run("UPDATE users SET organization_id = NULL WHERE role = 'super_admin' AND organization_id = $1", [
+        targetId,
+      ]);
+      await tx.run('DELETE FROM organizations WHERE id = $1', [targetId]);
     });
 
     for (const filePath of [...docPaths, existing.logo_path]) {
@@ -236,7 +244,7 @@ organizationsRouter.post(
   requireTenant,
   requireRoles('super_admin'),
   uploadLogoMiddleware.single('file'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     if (!req.file) throw new AppError('Logo image file is required', 400, 'FILE_REQUIRED');
     const ext = path.extname(req.file.originalname).toLowerCase();
     if (!matchesMagicBytes(req.file.path, ext)) {
@@ -244,14 +252,14 @@ organizationsRouter.post(
       throw new AppError('Logo image contents do not match its declared extension', 400, 'INVALID_FILE_SIGNATURE');
     }
     const db = getDb();
-    const prev = db.prepare('SELECT logo_path FROM organizations WHERE id = ?').get(req.tenantId) as
-      | { logo_path: string | null }
-      | undefined;
-    db.prepare('UPDATE organizations SET logo_path = ? WHERE id = ?').run(req.file.path, req.tenantId);
+    const prev = await db.queryOne<{ logo_path: string | null }>('SELECT logo_path FROM organizations WHERE id = $1', [
+      req.tenantId,
+    ]);
+    await db.run('UPDATE organizations SET logo_path = $1 WHERE id = $2', [req.file.path, req.tenantId]);
     if (prev?.logo_path && prev.logo_path !== req.file.path) {
       unlinkSafe(prev.logo_path);
     }
-    const updated = db.prepare('SELECT * FROM organizations WHERE id = ?').get(req.tenantId) as OrganizationRow;
+    const updated = (await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [req.tenantId]))!;
     res.json({ item: formatDualBranding(updated).tenant });
   }),
 );
@@ -260,10 +268,10 @@ organizationsRouter.post(
 organizationsRouter.get(
   '/branches',
   requireTenant,
-  asyncHandler((req, res) => {
-    const items = getDb()
-      .prepare('SELECT * FROM branches WHERE organization_id = ? ORDER BY is_main DESC, name ASC')
-      .all(req.tenantId);
+  asyncHandler(async (req, res) => {
+    const items = await getDb().query('SELECT * FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, name ASC', [
+      req.tenantId,
+    ]);
     res.json({ items });
   }),
 );
@@ -272,7 +280,7 @@ organizationsRouter.post(
   '/branches',
   requireTenant,
   requireRoles('super_admin'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       name: z.string().min(2),
       code: z.string().min(2),
@@ -283,16 +291,26 @@ organizationsRouter.post(
     });
     const data = schema.parse(req.body);
     const id = uuidv4();
-    withTransaction((db) => {
+    await withTransaction(async (db) => {
       if (data.isMain) {
-        db.prepare('UPDATE branches SET is_main = 0 WHERE organization_id = ?').run(req.tenantId);
+        await db.run('UPDATE branches SET is_main = 0 WHERE organization_id = $1', [req.tenantId]);
       }
-      db.prepare(`
-        INSERT INTO branches (id, organization_id, name, code, is_main, phone, email, address)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, req.tenantId, data.name.trim(), data.code.trim().toUpperCase(), data.isMain ? 1 : 0, data.phone || null, data.email || null, data.address || null);
+      await db.run(
+        `INSERT INTO branches (id, organization_id, name, code, is_main, phone, email, address)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          id,
+          req.tenantId,
+          data.name.trim(),
+          data.code.trim().toUpperCase(),
+          data.isMain ? 1 : 0,
+          data.phone || null,
+          data.email || null,
+          data.address || null,
+        ],
+      );
     });
-    const item = getDb().prepare('SELECT * FROM branches WHERE id = ?').get(id);
+    const item = await getDb().queryOne('SELECT * FROM branches WHERE id = $1', [id]);
     res.status(201).json({ item });
   }),
 );
@@ -301,10 +319,11 @@ organizationsRouter.post(
 organizationsRouter.get(
   '/sessions',
   requireTenant,
-  asyncHandler((req, res) => {
-    const items = getDb()
-      .prepare('SELECT * FROM academic_sessions WHERE organization_id = ? ORDER BY is_active DESC, start_date DESC')
-      .all(req.tenantId);
+  asyncHandler(async (req, res) => {
+    const items = await getDb().query(
+      'SELECT * FROM academic_sessions WHERE organization_id = $1 ORDER BY is_active DESC, start_date DESC',
+      [req.tenantId],
+    );
     res.json({ items });
   }),
 );
@@ -313,7 +332,7 @@ organizationsRouter.post(
   '/sessions',
   requireTenant,
   requireRoles('super_admin'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       name: z.string().min(4),
       startDate: z.string().min(8),
@@ -322,16 +341,17 @@ organizationsRouter.post(
     });
     const data = schema.parse(req.body);
     const id = uuidv4();
-    withTransaction((db) => {
+    await withTransaction(async (db) => {
       if (data.isActive) {
-        db.prepare('UPDATE academic_sessions SET is_active = 0 WHERE organization_id = ?').run(req.tenantId);
+        await db.run('UPDATE academic_sessions SET is_active = 0 WHERE organization_id = $1', [req.tenantId]);
       }
-      db.prepare(`
-        INSERT INTO academic_sessions (id, organization_id, name, start_date, end_date, is_active)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(id, req.tenantId, data.name.trim(), data.startDate, data.endDate, data.isActive ? 1 : 0);
+      await db.run(
+        `INSERT INTO academic_sessions (id, organization_id, name, start_date, end_date, is_active)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [id, req.tenantId, data.name.trim(), data.startDate, data.endDate, data.isActive ? 1 : 0],
+      );
     });
-    res.status(201).json({ item: getDb().prepare('SELECT * FROM academic_sessions WHERE id = ?').get(id) });
+    res.status(201).json({ item: await getDb().queryOne('SELECT * FROM academic_sessions WHERE id = $1', [id]) });
   }),
 );
 
@@ -339,16 +359,17 @@ organizationsRouter.patch(
   '/sessions/:id/activate',
   requireTenant,
   requireRoles('super_admin'),
-  asyncHandler((req, res) => {
-    withTransaction((db) => {
-      const existing = db
-        .prepare('SELECT id FROM academic_sessions WHERE id = ? AND organization_id = ?')
-        .get(req.params.id, req.tenantId);
+  asyncHandler(async (req, res) => {
+    await withTransaction(async (db) => {
+      const existing = await db.queryOne('SELECT id FROM academic_sessions WHERE id = $1 AND organization_id = $2', [
+        req.params.id,
+        req.tenantId,
+      ]);
       if (!existing) throw new NotFoundError('Academic session not found');
-      db.prepare('UPDATE academic_sessions SET is_active = 0 WHERE organization_id = ?').run(req.tenantId);
-      db.prepare('UPDATE academic_sessions SET is_active = 1 WHERE id = ?').run(req.params.id);
+      await db.run('UPDATE academic_sessions SET is_active = 0 WHERE organization_id = $1', [req.tenantId]);
+      await db.run('UPDATE academic_sessions SET is_active = 1 WHERE id = $1', [req.params.id]);
     });
-    res.json({ item: getDb().prepare('SELECT * FROM academic_sessions WHERE id = ?').get(req.params.id) });
+    res.json({ item: await getDb().queryOne('SELECT * FROM academic_sessions WHERE id = $1', [req.params.id]) });
   }),
 );
 
@@ -426,7 +447,7 @@ organizationsRouter.get(
   '/users',
   requireTenant,
   requirePermission('users.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : null;
     const roleFilter = typeof req.query.role === 'string' && req.query.role.trim() ? req.query.role.trim() : null;
     const statusFilter = typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim() : null;
@@ -447,24 +468,23 @@ organizationsRouter.get(
       whereSql += ' AND u.is_active = 0';
     }
     if (search) {
-      whereSql += ' AND (u.full_name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR u.role LIKE ?)';
+      whereSql += ' AND (u.full_name ILIKE ? OR u.email ILIKE ? OR u.phone ILIKE ? OR u.role ILIKE ?)';
       const like = `%${search}%`;
       params.push(like, like, like, like);
     }
 
     const db = getDb();
-    const total = (db.prepare(`SELECT COUNT(*) AS cnt FROM users u ${whereSql}`).get(...params) as { cnt: number }).cnt;
-    const rows = db
-      .prepare(
-        `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
-                u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
-         FROM users u
-         LEFT JOIN branches b ON b.id = u.branch_id
-         ${whereSql}
-         ORDER BY u.created_at DESC
-         LIMIT ? OFFSET ?`,
-      )
-      .all(...params, paging.limit, paging.offset) as Parameters<typeof serializeManagedUser>[0][];
+    const total = (await db.queryOne<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM users u ${whereSql}`, params))?.cnt ?? 0;
+    const rows = await db.query<Parameters<typeof serializeManagedUser>[0]>(
+      `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
+              u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
+       FROM users u
+       LEFT JOIN branches b ON b.id = u.branch_id
+       ${whereSql}
+       ORDER BY u.created_at DESC
+       LIMIT ? OFFSET ?`,
+      [...params, paging.limit, paging.offset],
+    );
     res.json(buildPaginatedResponse(rows.map(serializeManagedUser), total, paging));
   }),
 );
@@ -486,7 +506,7 @@ organizationsRouter.post(
     });
     const data = schema.parse(req.body);
     const db = getDb();
-    assertOrgScoped(db, 'branches', data.branchId ?? undefined, req.tenantId!, 'Branch');
+    await assertOrgScoped(db, 'branches', data.branchId ?? undefined, req.tenantId!, 'Branch');
     const id = uuidv4();
 
     let access: { modules: string[]; permissions: string[] };
@@ -502,30 +522,30 @@ organizationsRouter.post(
     assertActorCanAssignRoleAndAccess(req.user!, data.role, access);
 
     const passwordHash = await bcrypt.hash(data.password, 10);
-    db.prepare(`
-      INSERT INTO users (
-        id, organization_id, branch_id, email, password_hash, full_name,
-        role, modules_json, permissions_json, phone, is_active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-    `).run(
-      id,
-      req.tenantId,
-      data.branchId || null,
-      data.email.trim().toLowerCase(),
-      passwordHash,
-      data.fullName.trim(),
-      data.role,
-      JSON.stringify(access.modules),
-      JSON.stringify(access.permissions),
-      data.phone?.trim() || null,
+    await db.run(
+      `INSERT INTO users (
+         id, organization_id, branch_id, email, password_hash, full_name,
+         role, modules_json, permissions_json, phone, is_active
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)`,
+      [
+        id,
+        req.tenantId,
+        data.branchId || null,
+        data.email.trim().toLowerCase(),
+        passwordHash,
+        data.fullName.trim(),
+        data.role,
+        JSON.stringify(access.modules),
+        JSON.stringify(access.permissions),
+        data.phone?.trim() || null,
+      ],
     );
-    const row = db
-      .prepare(
-        `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
-                u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
-         FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = ?`,
-      )
-      .get(id) as Parameters<typeof serializeManagedUser>[0];
+    const row = (await db.queryOne<Parameters<typeof serializeManagedUser>[0]>(
+      `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
+              u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
+       FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = $1`,
+      [id],
+    ))!;
     res.status(201).json({ item: serializeManagedUser(row) });
   }),
 );
@@ -534,7 +554,7 @@ organizationsRouter.patch(
   '/users/:id',
   requireTenant,
   requirePermission('users.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const schema = z.object({
       role: z.enum(['org_admin', 'accountant', 'hr_manager', 'admissions_counselor', 'staff']).optional(),
       modules: z.array(z.string().max(64)).max(32).optional(),
@@ -546,16 +566,22 @@ organizationsRouter.patch(
     });
     const data = schema.parse(req.body);
     const db = getDb();
-    const existing = db
-      .prepare('SELECT id, role, modules_json, permissions_json, token_version, branch_id FROM users WHERE id = ? AND organization_id = ?')
-      .get(req.params.id, req.tenantId) as
-      | { id: string; role: UserRole; modules_json: string; permissions_json: string; token_version: number; branch_id: string | null }
-      | undefined;
+    const existing = await db.queryOne<{
+      id: string;
+      role: UserRole;
+      modules_json: string;
+      permissions_json: string;
+      token_version: number;
+      branch_id: string | null;
+    }>('SELECT id, role, modules_json, permissions_json, token_version, branch_id FROM users WHERE id = $1 AND organization_id = $2', [
+      req.params.id,
+      req.tenantId,
+    ]);
     if (!existing) throw new NotFoundError('User not found in organization');
     assertActorCanTouchUser(req.user!, existing.role);
 
     if (data.branchId) {
-      assertOrgScoped(db, 'branches', data.branchId, req.tenantId!, 'Branch');
+      await assertOrgScoped(db, 'branches', data.branchId, req.tenantId!, 'Branch');
     }
 
     const effectiveRole = data.role ?? existing.role;
@@ -602,36 +628,36 @@ organizationsRouter.patch(
     const nextBranchId = data.branchId === undefined ? existing.branch_id : data.branchId;
     const revokeTokens = data.isActive === false ? (existing.token_version ?? 1) + 1 : existing.token_version ?? 1;
 
-    db.prepare(`
-      UPDATE users SET
-        role = COALESCE(?, role),
-        modules_json = COALESCE(?, modules_json),
-        permissions_json = COALESCE(?, permissions_json),
-        is_active = COALESCE(?, is_active),
-        branch_id = ?,
-        full_name = COALESCE(?, full_name),
-        phone = COALESCE(?, phone),
-        token_version = ?
-      WHERE id = ? AND organization_id = ?
-    `).run(
-      data.role ?? null,
-      modulesJson,
-      permsJson,
-      data.isActive === undefined ? null : data.isActive ? 1 : 0,
-      nextBranchId,
-      data.fullName?.trim() ?? null,
-      data.phone !== undefined ? (data.phone.trim() || null) : null,
-      revokeTokens,
-      req.params.id,
-      req.tenantId,
+    await db.run(
+      `UPDATE users SET
+         role = COALESCE($1, role),
+         modules_json = COALESCE($2, modules_json),
+         permissions_json = COALESCE($3, permissions_json),
+         is_active = COALESCE($4, is_active),
+         branch_id = $5,
+         full_name = COALESCE($6, full_name),
+         phone = COALESCE($7, phone),
+         token_version = $8
+       WHERE id = $9 AND organization_id = $10`,
+      [
+        data.role ?? null,
+        modulesJson,
+        permsJson,
+        data.isActive === undefined ? null : data.isActive ? 1 : 0,
+        nextBranchId,
+        data.fullName?.trim() ?? null,
+        data.phone !== undefined ? (data.phone.trim() || null) : null,
+        revokeTokens,
+        req.params.id,
+        req.tenantId,
+      ],
     );
-    const row = db
-      .prepare(
-        `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
-                u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
-         FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = ?`,
-      )
-      .get(req.params.id) as Parameters<typeof serializeManagedUser>[0];
+    const row = (await db.queryOne<Parameters<typeof serializeManagedUser>[0]>(
+      `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
+              u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
+       FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = $1`,
+      [req.params.id],
+    ))!;
     res.json({ item: serializeManagedUser(row) });
   }),
 );
@@ -650,17 +676,13 @@ organizationsRouter.post(
     });
     const { newPassword, currentPassword } = schema.parse(req.body);
     const db = getDb();
-    const target = db
-      .prepare('SELECT id, organization_id, role, password_hash, token_version FROM users WHERE id = ?')
-      .get(req.params.id) as
-      | {
-          id: string;
-          organization_id: string | null;
-          role: UserRole;
-          password_hash: string;
-          token_version: number;
-        }
-      | undefined;
+    const target = await db.queryOne<{
+      id: string;
+      organization_id: string | null;
+      role: UserRole;
+      password_hash: string;
+      token_version: number;
+    }>('SELECT id, organization_id, role, password_hash, token_version FROM users WHERE id = $1', [req.params.id]);
 
     if (!target) {
       throw new NotFoundError('User not found in organization');
@@ -686,7 +708,7 @@ organizationsRouter.post(
 
     const nextHash = await bcrypt.hash(newPassword, 10);
     const nextTv = (target.token_version ?? 1) + 1;
-    db.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?').run(nextHash, nextTv, target.id);
+    await db.run('UPDATE users SET password_hash = $1, token_version = $2 WHERE id = $3', [nextHash, nextTv, target.id]);
 
     if (isSelf) {
       const token = signAuthToken({
@@ -707,12 +729,13 @@ organizationsRouter.delete(
   '/users/:id',
   requireTenant,
   requirePermission('users.manage'),
-  asyncHandler((req, res) => {
+  asyncHandler(async (req, res) => {
     const targetId = req.params.id;
     const db = getDb();
-    const target = db
-      .prepare('SELECT id, role FROM users WHERE id = ? AND organization_id = ?')
-      .get(targetId, req.tenantId) as { id: string; role: UserRole } | undefined;
+    const target = await db.queryOne<{ id: string; role: UserRole }>(
+      'SELECT id, role FROM users WHERE id = $1 AND organization_id = $2',
+      [targetId, req.tenantId],
+    );
 
     if (!target) throw new NotFoundError('User not found in organization');
     if (target.id === req.user!.id) {
@@ -720,7 +743,7 @@ organizationsRouter.delete(
     }
     assertActorCanTouchUser(req.user!, target.role);
 
-    db.prepare('DELETE FROM users WHERE id = ? AND organization_id = ?').run(targetId, req.tenantId);
+    await db.run('DELETE FROM users WHERE id = $1 AND organization_id = $2', [targetId, req.tenantId]);
     res.json({ message: 'User account deleted' });
   }),
 );

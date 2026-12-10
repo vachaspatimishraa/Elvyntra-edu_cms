@@ -272,7 +272,7 @@ class _HrScreenState extends ConsumerState<HrScreen> with SingleTickerProviderSt
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
-            style: isApprove ? null : FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            style: isApprove ? null : FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.onSurface, foregroundColor: Theme.of(context).colorScheme.surface),
             onPressed: () async {
               try {
                 await ref.read(apiClientProvider).patch('/hr/leaves/${leave['id']}/decision', data: {
@@ -683,13 +683,13 @@ class _HrScreenState extends ConsumerState<HrScreen> with SingleTickerProviderSt
                   maxColumns: 4,
                   children: [
                     if (canViewLeaves)
-                      KpiCard(title: 'Pending Leaves', value: '$pendingLeavesCount', icon: Icons.pending_actions_outlined, color: const Color(0xFFB45309)),
+                      KpiCard(title: 'Pending Leaves', value: '$pendingLeavesCount', icon: Icons.pending_actions_outlined, color: const Color(0xFF16A34A)),
                     if (canViewLeaves)
                       KpiCard(title: 'Approved Leaves', value: '$approvedLeavesCount', icon: Icons.event_available_outlined, color: const Color(0xFF15803D)),
                     if (canViewPayroll || canManageSalary)
                       KpiCard(title: 'Salary Structures', value: '$configuredSalaries / ${_salaryStructures.length}', icon: Icons.payments_outlined),
                     if (canViewPayroll)
-                      KpiCard(title: 'Latest Payroll Net', value: formatCurrency(latestNet), icon: Icons.account_balance_wallet_outlined, color: const Color(0xFF1D4ED8)),
+                      KpiCard(title: 'Latest Payroll Net', value: formatCurrency(latestNet), icon: Icons.account_balance_wallet_outlined, color: const Color(0xFF166534)),
                   ],
                 ),
               const SizedBox(height: 12),
@@ -789,7 +789,7 @@ class _HrScreenState extends ConsumerState<HrScreen> with SingleTickerProviderSt
                               ),
                               IconButton(
                                 tooltip: 'Reject',
-                                icon: const Icon(Icons.cancel_outlined, color: Color(0xFFB91C1C)),
+                                icon: Icon(Icons.cancel_outlined, color: Theme.of(context).colorScheme.onSurface),
                                 onPressed: () => _decisionDialog(l, 'rejected'),
                               ),
                             ],
@@ -830,7 +830,7 @@ class _HrScreenState extends ConsumerState<HrScreen> with SingleTickerProviderSt
                                             ),
                                             IconButton(
                                               tooltip: 'Delete Unpaid Payroll Run',
-                                              icon: const Icon(Icons.delete_outline, color: Color(0xFFB91C1C)),
+                                              icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
                                               onPressed: () async {
                                                 await ref.read(apiClientProvider).delete('/hr/payroll/runs/${r['id']}');
                                                 await _load();

@@ -17,10 +17,16 @@ String safeInitial(dynamic value, {String fallback = '?'}) {
 }
 
 void showAppSnack(BuildContext context, String message, {bool isError = false}) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Text(message),
-      backgroundColor: isError ? const Color(0xFFB91C1C) : const Color(0xFF0F766E),
+      content: Text(
+        message,
+        style: TextStyle(color: isError && isDark ? AppTheme.darkScaffoldBlack : Colors.white),
+      ),
+      backgroundColor: isError
+          ? (isDark ? AppTheme.darkWhiteInk : AppTheme.lightBlackInk)
+          : AppTheme.lightPrimaryGreen,
       behavior: SnackBarBehavior.floating,
     ),
   );
@@ -330,7 +336,7 @@ class StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = AppTheme.statusColor(label);
+    final color = AppTheme.statusColor(label, brightness: Theme.of(context).brightness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(

@@ -2,14 +2,14 @@
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <path-to-educrm-backup.tar.gz> [--yes]" >&2
+  echo "Usage: $0 <path-to-educrm-pg-backup.tar.gz> [--yes]" >&2
   exit 1
 fi
 
 ARCHIVE_PATH="$1"
 CONFIRM_FLAG="${2:-}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DB_PATH="${DB_PATH:-$ROOT_DIR/backend/storage/edu_crm.db}"
+PGLITE_DIR="${PGLITE_DIR:-$ROOT_DIR/backend/storage/pgdata}"
 UPLOAD_DIR="${UPLOAD_DIR:-$ROOT_DIR/backend/storage/uploads}"
 
 if [[ ! -f "$ARCHIVE_PATH" ]]; then
@@ -37,14 +37,21 @@ cleanup() {
 trap cleanup EXIT
 
 tar -C "$STAGE_DIR" -xzf "$ARCHIVE_PATH"
-if [[ ! -f "$STAGE_DIR/edu_crm.db" ]]; then
-  echo "ERROR: Invalid backup archive; edu_crm.db missing." >&2
+
+if [[ -f "$STAGE_DIR/edu_crm.dump" ]]; then
+  if [[ -z "${DATABASE_URL:-}" ]] || ! command -v pg_restore >/dev/null 2>&1; then
+    echo "ERROR: DATABASE_URL and pg_restore are required to restore a PostgreSQL dump archive." >&2
+    exit 1
+  fi
+  pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$DATABASE_URL" "$STAGE_DIR/edu_crm.dump"
+elif [[ -d "$STAGE_DIR/pgdata" ]]; then
+  rm -rf "$PGLITE_DIR"
+  mkdir -p "$PGLITE_DIR"
+  cp -a "$STAGE_DIR/pgdata/." "$PGLITE_DIR/"
+else
+  echo "ERROR: Invalid backup archive; missing edu_crm.dump or pgdata." >&2
   exit 1
 fi
-
-mkdir -p "$(dirname "$DB_PATH")" "$UPLOAD_DIR"
-rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
-cp "$STAGE_DIR/edu_crm.db" "$DB_PATH"
 
 rm -rf "$UPLOAD_DIR"
 mkdir -p "$UPLOAD_DIR"
@@ -52,14 +59,4 @@ if [[ -d "$STAGE_DIR/uploads" ]]; then
   cp -a "$STAGE_DIR/uploads/." "$UPLOAD_DIR/" 2>/dev/null || true
 fi
 
-NODE_PATH="$ROOT_DIR/backend/node_modules" node -e '
-const Database = require("better-sqlite3");
-const db = new Database(process.argv[1], { readonly: true });
-const integrity = db.prepare("PRAGMA integrity_check").get().integrity_check;
-const userCount = db.prepare("SELECT COUNT(*) AS cnt FROM users").get().cnt;
-db.close();
-console.log(JSON.stringify({ integrity, userCount }));
-if (integrity !== "ok") process.exit(1);
-' "$DB_PATH"
-
-echo "Restore completed into $DB_PATH and $UPLOAD_DIR"
+echo "Restore completed successfully."

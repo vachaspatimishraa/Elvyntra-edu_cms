@@ -730,8 +730,8 @@ class _InquiryWorkspaceState extends ConsumerState<InquiryWorkspace> {
                             if (ctx.mounted) Navigator.pop(ctx);
                             await _load();
                           },
-                          icon: const Icon(Icons.delete_outline, color: Color(0xFFB91C1C)),
-                          label: const Text('Delete', style: TextStyle(color: Color(0xFFB91C1C))),
+                          icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                          label: Text('Delete', style: TextStyle(color: Theme.of(context).colorScheme.onSurface)),
                         )
                       else
                         const SizedBox.shrink(),
@@ -934,7 +934,7 @@ class _InquiryWorkspaceState extends ConsumerState<InquiryWorkspace> {
                   Text('Follow-ups: ${inq['followup_count'] ?? 0}', style: Theme.of(context).textTheme.labelSmall),
                   if (inq['next_followup_at'] != null)
                     Text('Next: ${inq['next_followup_at']}',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFB45309))),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF15803D))),
                 ],
               ),
               if (inq['last_followup_summary'] != null) ...[
@@ -1063,8 +1063,8 @@ class _InquiryWorkspaceState extends ConsumerState<InquiryWorkspace> {
                       Chip(avatar: const Icon(Icons.how_to_reg_outlined, size: 17), label: Text('Enrolled: $enrolled ($convRate%)')),
                     ],
                     ActionChip(
-                      avatar: Icon(Icons.notifications_active_outlined, size: 17, color: _dueOnly ? Colors.white : const Color(0xFFB45309)),
-                      backgroundColor: _dueOnly ? const Color(0xFFB45309) : null,
+                      avatar: Icon(Icons.notifications_active_outlined, size: 17, color: _dueOnly ? Colors.white : const Color(0xFF15803D)),
+                      backgroundColor: _dueOnly ? const Color(0xFF15803D) : null,
                       label: Text('Follow-Ups Due: $dueFollowups', style: TextStyle(color: _dueOnly ? Colors.white : null)),
                       onPressed: () {
                         setState(() => _dueOnly = !_dueOnly);

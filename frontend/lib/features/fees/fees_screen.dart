@@ -620,7 +620,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                         ),
                       if (canManageInv && paid == 0)
                         OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB91C1C)),
+                          style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
                           onPressed: () async {
                             try {
                               await ref.read(apiClientProvider).delete('/fees/invoices/${inv['id']}');
@@ -680,7 +680,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
           Text(value,
               style: TextStyle(
                 fontWeight: FontWeight.w700,
-                color: highlight ? (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C)) : null,
+                color: highlight ? Theme.of(context).colorScheme.onSurface : null,
               )),
         ],
       ),
@@ -1019,7 +1019,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                         balance > 0 ? 'Due ${formatCurrency(balance)}' : 'Settled',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: balance > 0 ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
+                          color: balance > 0 ? Theme.of(context).colorScheme.onSurface : const Color(0xFF15803D),
                         ),
                       ),
                       if (canManageInv)
@@ -1154,13 +1154,13 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                       title: 'Pending Balance',
                       value: formatCurrency(_summary['totalPending'] as num?),
                       icon: Icons.pending_actions_outlined,
-                      color: const Color(0xFFB45309),
+                      color: const Color(0xFF16A34A),
                     ),
                     KpiCard(
                       title: 'Overdue (${_summary['overdueCount'] ?? 0})',
                       value: formatCurrency(_summary['overdueAmount'] as num?),
                       icon: Icons.warning_amber_rounded,
-                      color: const Color(0xFFB91C1C),
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ],
                 ),
@@ -1297,7 +1297,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                                 bal > 0 ? 'Due ${formatCurrency(bal)}' : 'Settled',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
-                                  color: bal > 0 ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
+                                  color: bal > 0 ? Theme.of(context).colorScheme.onSurface : const Color(0xFF15803D),
                                 ),
                               ),
                               if (canManageInv)
@@ -1429,7 +1429,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                           return ResponsiveEntityCard(
                             margin: const EdgeInsets.only(bottom: 8),
                             onTap: () => _openInvoiceDetail('${d['id']}'),
-                            leading: const Icon(Icons.warning_amber_rounded, color: Color(0xFFB91C1C)),
+                            leading: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.onSurface),
                             title: Text('${d['student_name']} (${d['admission_no']})'),
                             subtitle: Text(
                               '${d['invoice_no']} • ${d['program_name'] ?? '-'} • ${d['cohort_name'] ?? '-'} • Due: ${d['due_date']} • Phone: ${d['student_phone'] ?? '-'}',
@@ -1483,7 +1483,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                             if (canManageStruct)
                               IconButton(
                                 tooltip: 'Delete Fee Structure',
-                                icon: const Icon(Icons.delete_outline, color: Color(0xFFB91C1C)),
+                                icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
                                 onPressed: () async {
                                   try {
                                     await ref.read(apiClientProvider).delete('/fees/structures/${s['id']}');

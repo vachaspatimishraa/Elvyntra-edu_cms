@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import { getPlatformBrand } from './config/platform.js';
-import { getDb } from './db/connection.js';
+import { getDb, getDbEngineKind } from './db/connection.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { academicsRouter } from './routes/academics.routes.js';
 import { admissionsRouter } from './routes/admissions.routes.js';
@@ -15,6 +15,7 @@ import { communicationsRouter } from './routes/communications.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { documentsRouter } from './routes/documents.routes.js';
 import { employeesRouter } from './routes/employees.routes.js';
+import { examsRouter } from './routes/exams.routes.js';
 import { feesRouter } from './routes/fees.routes.js';
 import { hrRouter } from './routes/hr.routes.js';
 import { organizationsRouter } from './routes/organizations.routes.js';
@@ -75,13 +76,14 @@ export function createApp() {
     app.use(morgan(env.isProduction ? 'combined' : 'dev'));
   }
 
-  app.get('/api/v1/health', (_req, res) => {
+  app.get('/api/v1/health', async (_req, res) => {
     const brand = getPlatformBrand();
     try {
-      getDb().prepare('SELECT 1').get();
+      await getDb().queryOne('SELECT 1 AS ok');
       res.json({
         status: 'ok',
         database: 'connected',
+        engine: getDbEngineKind(),
         appName: brand.appName,
         vendor: brand.companyName,
         timestamp: new Date().toISOString(),
@@ -90,6 +92,7 @@ export function createApp() {
       res.status(503).json({
         status: 'error',
         database: 'unavailable',
+        engine: getDbEngineKind(),
         appName: brand.appName,
         vendor: brand.companyName,
         timestamp: new Date().toISOString(),
@@ -100,12 +103,15 @@ export function createApp() {
   const authLimiter = createAuthRateLimiter();
   app.use('/api/v1/auth/login', authLimiter);
   app.use('/api/v1/auth/change-password', authLimiter);
+  app.use('/api/v1/auth/forgot-password', authLimiter);
+  app.use('/api/v1/auth/reset-password-otp', authLimiter);
   app.use('/api/v1/organizations/users/:id/reset-password', authLimiter);
 
   app.use('/api/v1/branding', brandingRouter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/organizations', organizationsRouter);
   app.use('/api/v1/academics', academicsRouter);
+  app.use('/api/v1/exams', examsRouter);
   app.use('/api/v1/admissions', admissionsRouter);
   app.use('/api/v1/students', studentsRouter);
   app.use('/api/v1/documents', documentsRouter);

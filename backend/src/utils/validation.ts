@@ -1,34 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type Database from 'better-sqlite3';
 import { env } from '../config/env.js';
+import type { DbClient } from '../db/connection.js';
 import { NotFoundError } from './errors.js';
 
 /**
  * Returns the next sequential document/record code for an organization using
  * an O(1) persistent counter row instead of scanning all historical rows.
  */
-export function nextSequenceNo(
-  db: Database.Database,
-  table: 'fee_invoices' | 'fee_payments' | 'students' | 'admission_inquiries' | 'certificates' | 'employees',
+export async function nextSequenceNo(
+  db: DbClient,
+  table: 'fee_invoices' | 'fee_payments' | 'students' | 'admission_inquiries' | 'certificates' | 'employees' | 'admit_cards',
   column: string,
   organizationId: string,
   prefix: string,
-): string {
+): Promise<string> {
   const year = new Date().getFullYear();
   const scopeKey = `${table}:${prefix}:${year}`;
-  const existingCounter = db
-    .prepare('SELECT last_seq FROM sequence_counters WHERE organization_id = ? AND scope_key = ?')
-    .get(organizationId, scopeKey) as { last_seq: number } | undefined;
+  const existingCounter = await db.queryOne<{ last_seq: number }>(
+    'SELECT last_seq FROM sequence_counters WHERE organization_id = $1 AND scope_key = $2',
+    [organizationId, scopeKey],
+  );
 
   let maxSeq = existingCounter?.last_seq ?? 0;
 
   if (!existingCounter) {
     // One-time initialization from existing data so legacy DBs continue sequentially.
     const pattern = `${prefix}-${year}-%`;
-    const rows = db
-      .prepare(`SELECT ${column} AS code FROM ${table} WHERE organization_id = ? AND ${column} LIKE ?`)
-      .all(organizationId, pattern) as Array<{ code: string }>;
+    const rows = await db.query<{ code: string }>(
+      `SELECT ${column} AS code FROM ${table} WHERE organization_id = $1 AND ${column} LIKE $2`,
+      [organizationId, pattern],
+    );
     for (const r of rows) {
       const match = String(r.code || '').match(/(\d+)$/);
       if (match) {
@@ -40,9 +42,10 @@ export function nextSequenceNo(
     }
     // Also inspect non-year-prefixed legacy codes when no year-matched rows were found.
     if (maxSeq === 0) {
-      const allLatest = db
-        .prepare(`SELECT ${column} AS code FROM ${table} WHERE organization_id = ?`)
-        .all(organizationId) as Array<{ code: string }>;
+      const allLatest = await db.query<{ code: string }>(
+        `SELECT ${column} AS code FROM ${table} WHERE organization_id = $1`,
+        [organizationId],
+      );
       for (const r of allLatest) {
         const match = String(r.code || '').match(/(\d+)$/);
         if (match) {
@@ -59,19 +62,21 @@ export function nextSequenceNo(
   let candidateCode = `${prefix}-${year}-${String(candidateSeq).padStart(4, '0')}`;
   // Guard against collisions if a user previously supplied a custom code matching the sequence format.
   while (
-    db
-      .prepare(`SELECT 1 FROM ${table} WHERE organization_id = ? AND ${column} = ?`)
-      .get(organizationId, candidateCode)
+    await db.queryOne(`SELECT 1 AS found FROM ${table} WHERE organization_id = $1 AND ${column} = $2`, [
+      organizationId,
+      candidateCode,
+    ])
   ) {
     candidateSeq += 1;
     candidateCode = `${prefix}-${year}-${String(candidateSeq).padStart(4, '0')}`;
   }
 
-  db.prepare(
+  await db.run(
     `INSERT INTO sequence_counters (organization_id, scope_key, last_seq)
-     VALUES (?, ?, ?)
-     ON CONFLICT (organization_id, scope_key) DO UPDATE SET last_seq = excluded.last_seq`,
-  ).run(organizationId, scopeKey, candidateSeq);
+     VALUES ($1, $2, $3)
+     ON CONFLICT (organization_id, scope_key) DO UPDATE SET last_seq = EXCLUDED.last_seq`,
+    [organizationId, scopeKey, candidateSeq],
+  );
 
   return candidateCode;
 }
@@ -93,15 +98,18 @@ export type TenantScopedTable =
   | 'leave_types'
   | 'users';
 
-export function assertOrgScoped(
-  db: Database.Database,
+export async function assertOrgScoped(
+  db: DbClient,
   table: TenantScopedTable,
   id: string | null | undefined,
   organizationId: string,
   label: string,
-): void {
+): Promise<void> {
   if (!id) return;
-  const row = db.prepare(`SELECT id FROM ${table} WHERE id = ? AND organization_id = ?`).get(id, organizationId);
+  const row = await db.queryOne(`SELECT id FROM ${table} WHERE id = $1 AND organization_id = $2`, [
+    id,
+    organizationId,
+  ]);
   if (!row) {
     throw new NotFoundError(`${label} not found in this organization`);
   }
