@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import crypto from 'node:crypto';
 import { env } from './config/env.js';
 import { getPlatformBrand } from './config/platform.js';
 import { getDb, getDbEngineKind } from './db/connection.js';
@@ -72,8 +73,32 @@ export function createApp() {
   );
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
-  if (process.env.NODE_ENV !== 'test') {
-    app.use(morgan(env.isProduction ? 'combined' : 'dev'));
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const incomingId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].trim() : '';
+    const requestId = incomingId && incomingId.length <= 64 ? incomingId : crypto.randomUUID();
+    req.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    if (env.isProduction) {
+      const start = Date.now();
+      res.on('finish', () => {
+        console.log(
+          JSON.stringify({
+            level: res.statusCode >= 500 ? 'error' : 'info',
+            timestamp: new Date().toISOString(),
+            requestId,
+            method: req.method,
+            path: req.originalUrl,
+            status: res.statusCode,
+            durationMs: Date.now() - start,
+            orgId: req.user?.organizationId ?? null,
+          }),
+        );
+      });
+    }
+    next();
+  });
+  if (process.env.NODE_ENV !== 'test' && !env.isProduction) {
+    app.use(morgan('dev'));
   }
 
   app.get('/api/v1/health', async (_req, res) => {

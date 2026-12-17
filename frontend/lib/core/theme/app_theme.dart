@@ -3,25 +3,30 @@ import 'package:flutter/material.dart';
 class AppTheme {
   AppTheme._();
 
-  // Core Two-Color Palette: Green shades + White shades (~5% Black) for Light;
-  // Black shades + Green shades (~5% White) for Dark.
-  static const Color lightPrimaryGreen = Color(0xFF15803D);
-  static const Color lightSecondaryGreen = Color(0xFF16A34A);
-  static const Color lightDeepGreen = Color(0xFF166534);
-  static const Color lightScaffoldWhite = Color(0xFFF9FCF9);
-  static const Color lightCardWhite = Color(0xFFFFFFFF);
-  static const Color lightTintedWhite = Color(0xFFF1F8F3);
-  static const Color lightBorder = Color(0x14000000); // ~8% black hairline
-  static const Color lightBlackInk = Color(0xFF0A0F0B); // 5% black text accent
+  // Attached Color Palette:
+  // Carbon Black (#111827), Signal Lime (#A3E635), Cyber Slate (#1E293B), Off-White (#F8FAFC).
+  static const Color carbonBlack = Color(0xFF111827);
+  static const Color signalLime = Color(0xFFA3E635);
+  static const Color cyberSlate = Color(0xFF1E293B);
+  static const Color offWhite = Color(0xFFF8FAFC);
 
-  static const Color darkPrimaryGreen = Color(0xFF22C55E);
-  static const Color darkSecondaryGreen = Color(0xFF4ADE80);
-  static const Color darkDeepGreen = Color(0xFF14532D);
-  static const Color darkScaffoldBlack = Color(0xFF050706);
-  static const Color darkCardBlack = Color(0xFF0C120E);
-  static const Color darkElevatedBlack = Color(0xFF121B15);
-  static const Color darkBorder = Color(0x17FFFFFF); // ~9% white hairline
-  static const Color darkWhiteInk = Color(0xFFF5FAF6); // 5% white text accent
+  static const Color lightPrimaryGreen = carbonBlack;
+  static const Color lightSecondaryGreen = signalLime;
+  static const Color lightDeepGreen = cyberSlate;
+  static const Color lightScaffoldWhite = offWhite;
+  static const Color lightCardWhite = Color(0xFFFFFFFF);
+  static const Color lightTintedWhite = Color(0xFFF1F5F9);
+  static const Color lightBorder = Color(0x14111827); // ~8% Carbon Black hairline
+  static const Color lightBlackInk = carbonBlack;
+
+  static const Color darkPrimaryGreen = signalLime;
+  static const Color darkSecondaryGreen = Color(0xFFBEF264);
+  static const Color darkDeepGreen = cyberSlate;
+  static const Color darkScaffoldBlack = carbonBlack;
+  static const Color darkCardBlack = cyberSlate;
+  static const Color darkElevatedBlack = Color(0xFF273549);
+  static const Color darkBorder = Color(0x1FF8FAFC); // ~12% Off-White hairline
+  static const Color darkWhiteInk = offWhite;
 
   static Color parseHex(String? hex, {Color fallback = lightPrimaryGreen}) {
     if (hex == null || hex.isEmpty) return fallback;
@@ -42,8 +47,8 @@ class AppTheme {
 
   static Color mutedInk(BuildContext context) {
     return Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFFA7C0AE)
-        : const Color(0xFF3E5243);
+        ? const Color(0xFFCBD5E1)
+        : const Color(0xFF475569);
   }
 
   static ThemeData build({
@@ -58,50 +63,50 @@ class AppTheme {
     final scheme = isDark
         ? ColorScheme.dark(
             primary: effectivePrimary,
-            onPrimary: const Color(0xFF031409),
-            primaryContainer: darkDeepGreen,
-            onPrimaryContainer: const Color(0xFFDCFCE7),
+            onPrimary: carbonBlack,
+            primaryContainer: cyberSlate,
+            onPrimaryContainer: offWhite,
             secondary: effectiveSecondary,
-            onSecondary: const Color(0xFF041A0B),
-            secondaryContainer: const Color(0xFF0D2E19),
-            onSecondaryContainer: const Color(0xFFBBF7D0),
+            onSecondary: carbonBlack,
+            secondaryContainer: darkElevatedBlack,
+            onSecondaryContainer: offWhite,
             surface: darkCardBlack,
             onSurface: darkWhiteInk,
-            onSurfaceVariant: const Color(0xFFA7C0AE),
+            onSurfaceVariant: const Color(0xFFCBD5E1),
             surfaceContainerLowest: darkScaffoldBlack,
             surfaceContainerLow: darkCardBlack,
             surfaceContainer: darkElevatedBlack,
-            surfaceContainerHigh: const Color(0xFF17221B),
-            surfaceContainerHighest: const Color(0xFF1E2B22),
-            outline: const Color(0x26FFFFFF),
+            surfaceContainerHigh: const Color(0xFF2B3B52),
+            surfaceContainerHighest: const Color(0xFF334155),
+            outline: const Color(0x2BF8FAFC),
             outlineVariant: darkBorder,
             error: darkWhiteInk,
             onError: darkScaffoldBlack,
-            errorContainer: const Color(0xFF1C241E),
+            errorContainer: darkElevatedBlack,
             onErrorContainer: darkWhiteInk,
           )
         : ColorScheme.light(
             primary: effectivePrimary,
-            onPrimary: Colors.white,
-            primaryContainer: const Color(0xFFDCFCE7),
-            onPrimaryContainer: const Color(0xFF072B13),
+            onPrimary: offWhite,
+            primaryContainer: const Color(0xFFECFCCB),
+            onPrimaryContainer: carbonBlack,
             secondary: effectiveSecondary,
-            onSecondary: Colors.white,
-            secondaryContainer: const Color(0xFFE9F8ED),
-            onSecondaryContainer: const Color(0xFF0B381B),
+            onSecondary: carbonBlack,
+            secondaryContainer: const Color(0xFFF1F5F9),
+            onSecondaryContainer: carbonBlack,
             surface: lightCardWhite,
             onSurface: lightBlackInk,
-            onSurfaceVariant: const Color(0xFF3E5243),
+            onSurfaceVariant: const Color(0xFF475569),
             surfaceContainerLowest: lightCardWhite,
             surfaceContainerLow: lightScaffoldWhite,
             surfaceContainer: lightTintedWhite,
-            surfaceContainerHigh: const Color(0xFFE7F3EA),
-            surfaceContainerHighest: const Color(0xFFDCEDE0),
-            outline: const Color(0x24000000),
+            surfaceContainerHigh: const Color(0xFFE2E8F0),
+            surfaceContainerHighest: const Color(0xFFCBD5E1),
+            outline: const Color(0x24111827),
             outlineVariant: lightBorder,
             error: lightBlackInk,
-            onError: Colors.white,
-            errorContainer: const Color(0xFFEBF0EC),
+            onError: offWhite,
+            errorContainer: lightTintedWhite,
             onErrorContainer: lightBlackInk,
           );
 
@@ -162,7 +167,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: effectivePrimary,
-          foregroundColor: isDark ? const Color(0xFF031409) : Colors.white,
+          foregroundColor: isDark ? carbonBlack : offWhite,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
@@ -180,12 +185,12 @@ class AppTheme {
       ),
       tabBarTheme: TabBarThemeData(
         labelColor: effectivePrimary,
-        unselectedLabelColor: isDark ? const Color(0xFFA7C0AE) : const Color(0xFF3E5243),
+        unselectedLabelColor: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
         indicatorColor: effectivePrimary,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: isDark ? darkElevatedBlack : lightTintedWhite,
-        selectedColor: isDark ? darkDeepGreen : const Color(0xFFDCFCE7),
+        selectedColor: isDark ? cyberSlate : const Color(0xFFECFCCB),
         side: BorderSide(color: borderColor),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
@@ -235,7 +240,7 @@ class AppTheme {
       case 'revoked':
         return isDark ? darkWhiteInk : lightBlackInk;
       default:
-        return isDark ? const Color(0xFFA7C0AE) : const Color(0xFF3E5243);
+        return isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
     }
   }
 }

@@ -10,8 +10,8 @@ class BrandConfig {
   static const String companyName = 'Elvyntra';
   static const bool showPoweredBy = true;
   static const String poweredByText = 'Powered by Elvyntra';
-  static const int primaryColorHex = 0xFF15803D;
-  static const int accentColorHex = 0xFF22C55E;
+  static const int primaryColorHex = 0xFF111827;
+  static const int accentColorHex = 0xFFA3E635;
   static const String bundleId = 'com.elvyntra.educrm';
   static const String defaultOrgCode = '';
   static const String supportEmail = 'support@elvyntra.com';

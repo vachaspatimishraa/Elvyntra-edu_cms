@@ -163,7 +163,7 @@ void main() {
     );
 
     expect(find.text('UCER CRM'), findsWidgets);
-    expect(find.text('Powered by Elvyntra'), findsWidgets);
+    expect(find.text('Powered by elvyntra', findRichText: true), findsWidgets);
     expect(find.text('Sign In'), findsOneWidget);
     expect(find.textContaining('Quick Demo Role Accounts'), findsNothing);
     expect(find.text('superadmin@elvyntra.com'), findsNothing);
@@ -215,7 +215,7 @@ void main() {
     expect(find.text('Fees & Receipts'), findsNothing);
     expect(find.text('Users & Access'), findsNothing);
     expect(find.text('Org & Branding'), findsNothing);
-    expect(find.text('Powered by Elvyntra'), findsOneWidget);
+    expect(find.text('Powered by elvyntra', findRichText: true), findsOneWidget);
   });
 
   testWidgets('UsersAndAccessScreen blocks non-admin users', (tester) async {

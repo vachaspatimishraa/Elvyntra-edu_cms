@@ -214,11 +214,6 @@ organizationsRouter.delete(
     );
     if (!existing) throw new NotFoundError('Organization not found');
 
-    const totalOrgs = (await db.queryOne<{ cnt: number }>('SELECT COUNT(*)::int AS cnt FROM organizations'))?.cnt ?? 0;
-    if (totalOrgs <= 1) {
-      throw new AppError('Cannot delete the last remaining organization account', 400, 'CANNOT_DELETE_LAST_ORG');
-    }
-
     const docPaths = (
       await db.query<{ stored_path: string }>('SELECT stored_path FROM documents WHERE organization_id = $1', [targetId])
     ).map((d) => d.stored_path);

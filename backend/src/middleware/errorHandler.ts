@@ -5,7 +5,7 @@ import { AppError } from '../utils/errors.js';
 
 export function errorHandler(
   err: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ): void {
@@ -91,11 +91,22 @@ export function errorHandler(
     }
   }
 
-  console.error('Unhandled API error:', err);
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      timestamp: new Date().toISOString(),
+      requestId: req.requestId || null,
+      method: req.method,
+      path: req.originalUrl,
+      message: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    }),
+  );
   res.status(500).json({
     error: {
       code: 'INTERNAL_SERVER_ERROR',
       message: 'An unexpected internal error occurred',
+      requestId: req.requestId,
     },
   });
 }

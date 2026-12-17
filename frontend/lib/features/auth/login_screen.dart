@@ -55,15 +55,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Image.asset(BrandConfig.loginBannerAsset, fit: BoxFit.cover),
                   Container(
-                    decoration: BoxDecoration(
+                    decoration: const BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: [
-                          const Color(0xFF040A06).withValues(alpha: 0.88),
-                          const Color(0xFF0E3A1E).withValues(alpha: 0.82),
+                          Color(0xFF111827), // Carbon Black
+                          Color(0xFF1E293B), // Cyber Slate
                         ],
                       ),
                     ),
@@ -77,24 +76,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                BrandLogoAvatar(networkLogoUrl: auth.activeOrg?.logoUrl, size: 52),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        auth.effectiveTitle,
-                                        style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
-                                      ),
-                                      Text(
-                                        auth.activeOrg?.name ?? BrandConfig.tagline,
-                                        style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 13),
-                                      ),
-                                    ],
-                                  ),
+                                BrandedTitleText(
+                                  auth.effectiveTitle,
+                                  forceDarkSurface: true,
+                                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  auth.activeOrg?.name ?? BrandConfig.tagline,
+                                  style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 13),
                                 ),
                               ],
                             ),
@@ -116,8 +109,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ),
                             ),
                             if (auth.shouldShowVendorFooter)
-                              Text(
+                              BrandedTitleText(
                                 auth.vendor.poweredByText,
+                                forceDarkSurface: true,
                                 style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontWeight: FontWeight.w600),
                               )
                             else
@@ -143,17 +137,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (!isWide) ...[
-                              Center(child: BrandLogoAvatar(networkLogoUrl: auth.activeOrg?.logoUrl, size: 56)),
-                              const SizedBox(height: 12),
-                            ],
-                            Text(
-                              auth.effectiveTitle,
-                              textAlign: isWide ? TextAlign.start : TextAlign.center,
-                              style: (isNarrowPhone
-                                      ? Theme.of(context).textTheme.headlineSmall
-                                      : Theme.of(context).textTheme.headlineMedium)
-                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            Align(
+                              alignment: isWide ? Alignment.centerLeft : Alignment.center,
+                              child: BrandedTitleText(
+                                auth.effectiveTitle,
+                                style: (isNarrowPhone
+                                        ? Theme.of(context).textTheme.headlineSmall
+                                        : Theme.of(context).textTheme.headlineMedium)
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -237,7 +229,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                             if (auth.shouldShowVendorFooter) ...[
                               const SizedBox(height: 16),
-                              Text(
+                              BrandedTitleText(
                                 auth.vendor.poweredByText,
                                 textAlign: TextAlign.center,
                                 style: Theme.of(context).textTheme.labelSmall?.copyWith(

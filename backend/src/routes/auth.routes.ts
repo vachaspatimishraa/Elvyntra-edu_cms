@@ -214,7 +214,21 @@ authRouter.post(
     const db = getDb();
     const normalizedEmail = email.trim().toLowerCase();
     const now = Date.now();
-    const lastSentAt = otpResendTimestamps.get(normalizedEmail);
+    let lastSentAt = otpResendTimestamps.get(normalizedEmail);
+    if (lastSentAt === undefined && process.env.NODE_ENV !== 'test') {
+      const recentOtp = await db.queryOne<{ created_at: string }>(
+        `SELECT created_at FROM password_reset_otps
+         WHERE LOWER(email) = LOWER($1)
+         ORDER BY created_at DESC LIMIT 1`,
+        [normalizedEmail],
+      );
+      if (recentOtp?.created_at) {
+        const parsed = Date.parse(recentOtp.created_at);
+        if (Number.isFinite(parsed)) {
+          lastSentAt = parsed;
+        }
+      }
+    }
     if (lastSentAt !== undefined && now - lastSentAt < OTP_RESEND_COOLDOWN_MS) {
       const retryAfterSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastSentAt)) / 1000);
       res.setHeader('Retry-After', String(retryAfterSeconds));

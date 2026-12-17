@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../../core/config/app_config.dart';
 import '../../core/config/brand_config.g.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -457,7 +456,7 @@ class SectionHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
+              BrandedTitleText(
                 title,
                 style: (compact
                         ? Theme.of(context).textTheme.titleLarge
@@ -514,39 +513,115 @@ class EmptyState extends StatelessWidget {
   }
 }
 
-class BrandLogoAvatar extends StatelessWidget {
-  final String? networkLogoUrl;
-  final double size;
+class BrandedTitleText extends StatelessWidget {
+  final String text;
+  final TextStyle? style;
+  final bool forceDarkSurface;
+  final int? maxLines;
+  final TextOverflow? overflow;
+  final TextAlign? textAlign;
 
-  const BrandLogoAvatar({super.key, this.networkLogoUrl, this.size = 40});
+  const BrandedTitleText(
+    this.text, {
+    super.key,
+    this.style,
+    this.forceDarkSurface = false,
+    this.maxLines,
+    this.overflow,
+    this.textAlign,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final resolved = AppConfig.resolveUrl(networkLogoUrl);
-    if (resolved.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Image.network(
-          resolved,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => Image.asset(
-            BrandConfig.logoAsset,
-            width: size,
-            height: size,
-            fit: BoxFit.contain,
-          ),
-        ),
-      );
+    final lower = text.toLowerCase();
+    final idx = lower.indexOf('elvyntra');
+    if (idx == -1) {
+      return Text(text, style: style, maxLines: maxLines, overflow: overflow, textAlign: textAlign);
     }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: Image.asset(
-        BrandConfig.logoAsset,
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
+
+    final isDark = forceDarkSurface || Theme.of(context).brightness == Brightness.dark;
+    final baseInk = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF111827);
+    const limeInk = Color(0xFFA3E635);
+    final baseStyle = (style ?? DefaultTextStyle.of(context).style).copyWith(color: baseInk);
+    final wordmarkStyle = baseStyle.copyWith(
+      fontWeight: FontWeight.w900,
+      letterSpacing: -0.6,
+    );
+
+    final prefix = text.substring(0, idx);
+    final suffix = text.substring(idx + 'elvyntra'.length);
+
+    return Text.rich(
+      TextSpan(
+        style: baseStyle,
+        children: [
+          if (prefix.isNotEmpty) TextSpan(text: prefix),
+          TextSpan(text: 'el', style: wordmarkStyle.copyWith(color: baseInk)),
+          TextSpan(text: 'vy', style: wordmarkStyle.copyWith(color: limeInk)),
+          TextSpan(text: 'n', style: wordmarkStyle.copyWith(color: baseInk)),
+          TextSpan(text: 't', style: wordmarkStyle.copyWith(color: limeInk)),
+          TextSpan(text: 'ra', style: wordmarkStyle.copyWith(color: baseInk)),
+          if (suffix.isNotEmpty) TextSpan(text: suffix),
+        ],
+      ),
+      maxLines: maxLines,
+      overflow: overflow ?? TextOverflow.clip,
+      textAlign: textAlign,
+    );
+  }
+}
+
+class BrandLogoAvatar extends StatelessWidget {
+  final String? networkLogoUrl;
+  final double size;
+  final bool forceDarkSurface;
+
+  const BrandLogoAvatar({
+    super.key,
+    this.networkLogoUrl,
+    this.size = 40,
+    this.forceDarkSurface = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = forceDarkSurface || Theme.of(context).brightness == Brightness.dark;
+    final textColor = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF111827);
+    const limeAccent = Color(0xFFA3E635);
+
+    final initial = BrandConfig.shortName.trim().isNotEmpty
+        ? BrandConfig.shortName.trim()[0].toUpperCase()
+        : 'E';
+
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              initial,
+              style: TextStyle(
+                color: textColor,
+                fontSize: size * 0.62,
+                fontWeight: FontWeight.w900,
+                letterSpacing: -0.5,
+                height: 1,
+              ),
+            ),
+            Container(
+              width: size * 0.16,
+              height: size * 0.16,
+              margin: EdgeInsets.only(top: size * 0.06, left: 1),
+              decoration: const BoxDecoration(
+                color: limeAccent,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

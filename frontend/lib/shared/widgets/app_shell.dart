@@ -297,40 +297,39 @@ class AppShell extends ConsumerWidget {
             width: inDrawer ? null : sidebarWidth,
             child: Column(
               children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                  decoration: BoxDecoration(
-                    border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
-                  ),
-                  child: Row(
-                    children: [
-                      BrandLogoAvatar(networkLogoUrl: auth.activeOrg?.logoUrl, size: 42),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              auth.effectiveTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${auth.vocab.institutionBadge} • ${auth.activeSessionName}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ],
+                if (auth.activeOrg != null)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              BrandedTitleText(
+                                auth.effectiveTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${auth.vocab.institutionBadge} • ${auth.activeSessionName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
                 if (inDrawer && user.isSuperAdmin && auth.organizations.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
@@ -390,7 +389,7 @@ class AppShell extends ConsumerWidget {
                     decoration: BoxDecoration(
                       border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
                     ),
-                    child: Text(
+                    child: BrandedTitleText(
                       auth.vendor.poweredByText,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -413,7 +412,7 @@ class AppShell extends ConsumerWidget {
         title: Row(
           children: [
             Flexible(
-              child: Text(
+              child: BrandedTitleText(
                 isWide ? (auth.activeOrg?.name ?? auth.effectiveTitle) : auth.effectiveTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

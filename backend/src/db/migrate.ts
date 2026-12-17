@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +55,21 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
 
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS adjustment_type TEXT NOT NULL DEFAULT 'regular';
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS adjustment_reason TEXT;
+
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id TEXT PRIMARY KEY,
+      checksum TEXT NOT NULL,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
+
+  const checksum = crypto.createHash('sha256').update(sql).digest('hex');
+  await db.run(
+    `INSERT INTO schema_migrations (id, checksum)
+     VALUES ($1, $2)
+     ON CONFLICT (id) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = NOW()`,
+    ['001_base_schema', checksum],
+  );
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;

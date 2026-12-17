@@ -635,12 +635,11 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                             onPressed: () => _toggleOrgStatus(o),
                             child: Text(isSuspended ? 'Activate' : 'Suspend'),
                           ),
-                          if (_orgs.length > 1)
-                            IconButton(
-                              tooltip: 'Delete Organization Account',
-                              icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
-                              onPressed: () => _deleteOrgDialog(o),
-                            ),
+                          IconButton(
+                            tooltip: 'Delete Organization Account',
+                            icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                            onPressed: () => _deleteOrgDialog(o),
+                          ),
                         ],
                       ],
                     );
