@@ -56,6 +56,8 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS adjustment_type TEXT NOT NULL DEFAULT 'regular';
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS adjustment_reason TEXT;
 
+    ALTER TABLE academic_programs ALTER COLUMN code DROP NOT NULL;
+
     CREATE TABLE IF NOT EXISTS schema_migrations (
       id TEXT PRIMARY KEY,
       checksum TEXT NOT NULL,

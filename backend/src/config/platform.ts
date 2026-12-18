@@ -19,7 +19,7 @@ export interface BrandGeneratedConfig {
 }
 
 const fallbackBrand: BrandGeneratedConfig = {
-  appName: 'Elvyntra EduCRM',
+  appName: 'Elvyntra EDU-CMS',
   shortName: 'Elvyntra',
   tagline: 'Unified School & College Management CRM',
   companyName: 'Elvyntra',

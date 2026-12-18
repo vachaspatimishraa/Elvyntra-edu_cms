@@ -4,9 +4,9 @@
 class BrandConfig {
   BrandConfig._();
 
-  static const String appName = 'Elvyntra EduCRM';
+  static const String appName = 'Elvyntra EDU-CMS';
   static const String shortName = 'Elvyntra';
-  static const String tagline = 'Unified School & College Management CRM';
+  static const String tagline = 'Unified School & College Management CMS';
   static const String companyName = 'Elvyntra';
   static const bool showPoweredBy = true;
   static const String poweredByText = 'Powered by Elvyntra';

@@ -667,7 +667,30 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                             margin: const EdgeInsets.only(bottom: 8),
                             title: Text('${b['name']} (${b['code']})'),
                             subtitle: Text('${b['address'] ?? '-'} • ${b['phone'] ?? ''}'),
-                            trailingWidgets: [if (b['is_main'] == 1) const StatusBadge('active')],
+                            trailingWidgets: [
+                              if (b['is_main'] == 1) const StatusBadge('active'),
+                              if (user?.isSuperAdmin == true && _branches.length > 1)
+                                IconButton(
+                                  tooltip: 'Delete Branch',
+                                  icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                                  onPressed: () async {
+                                    final ok = await confirmDeleteDialog(
+                                      context,
+                                      title: 'Delete Branch?',
+                                      message: 'Permanently delete "${b['name']} (${b['code']})"?',
+                                    );
+                                    if (!ok || !context.mounted) return;
+                                    try {
+                                      await ref.read(apiClientProvider).delete('/organizations/branches/${b['id']}');
+                                      await ref.read(authProvider.notifier).refreshSession();
+                                      await _load();
+                                      if (context.mounted) showAppSnack(context, 'Branch deleted');
+                                    } catch (e) {
+                                      if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                    }
+                                  },
+                                ),
+                            ],
                           )),
                     const SizedBox(height: 16),
                     Row(
@@ -692,11 +715,32 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                             subtitle: Text('${s['start_date']} to ${s['end_date']}'),
                             trailingWidgets: [
                               s['is_active'] == 1 ? const StatusBadge('active') : const StatusBadge('pending'),
-                              if (user?.isSuperAdmin == true && s['is_active'] != 1)
+                              if (user?.isSuperAdmin == true && s['is_active'] != 1) ...[
                                 OutlinedButton(
                                   onPressed: () => _activateSession(s),
                                   child: const Text('Activate'),
                                 ),
+                                IconButton(
+                                  tooltip: 'Delete Session',
+                                  icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                                  onPressed: () async {
+                                    final ok = await confirmDeleteDialog(
+                                      context,
+                                      title: 'Delete Academic Session?',
+                                      message: 'Permanently delete session "${s['name']}"?',
+                                    );
+                                    if (!ok || !context.mounted) return;
+                                    try {
+                                      await ref.read(apiClientProvider).delete('/organizations/sessions/${s['id']}');
+                                      await ref.read(authProvider.notifier).refreshSession();
+                                      await _load();
+                                      if (context.mounted) showAppSnack(context, 'Academic session deleted');
+                                    } catch (e) {
+                                      if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                    }
+                                  },
+                                ),
+                              ],
                             ],
                           )),
                   ],

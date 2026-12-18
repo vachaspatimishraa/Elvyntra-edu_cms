@@ -1485,6 +1485,12 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                                 tooltip: 'Delete Fee Structure',
                                 icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
                                 onPressed: () async {
+                                  final ok = await confirmDeleteDialog(
+                                    context,
+                                    title: 'Delete Fee Structure?',
+                                    message: 'Permanently delete fee structure for "${s['program_name']}"?',
+                                  );
+                                  if (!ok || !context.mounted) return;
                                   try {
                                     await ref.read(apiClientProvider).delete('/fees/structures/${s['id']}');
                                     await _load();

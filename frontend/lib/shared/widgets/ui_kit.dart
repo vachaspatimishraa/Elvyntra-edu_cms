@@ -15,18 +15,70 @@ String safeInitial(dynamic value, {String fallback = '?'}) {
   return trimmed[0].toUpperCase();
 }
 
-void showAppSnack(BuildContext context, String message, {bool isError = false}) {
-  final isDark = Theme.of(context).brightness == Brightness.dark;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(
-        message,
-        style: TextStyle(color: isError && isDark ? AppTheme.darkScaffoldBlack : Colors.white),
+String formatProgramLabel(dynamic name, [dynamic code]) {
+  final n = (name?.toString() ?? '').trim();
+  final c = (code?.toString() ?? '').trim();
+  if (c.isNotEmpty) return '$n ($c)';
+  return n;
+}
+
+Future<bool> confirmDeleteDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Delete',
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      insetPadding: AppResponsive.dialogInsetPadding(ctx),
+      title: Text(title),
+      content: AppResponsive.alertContent(
+        ctx,
+        maxWidth: 420,
+        child: Text(message),
       ),
-      backgroundColor: isError
-          ? (isDark ? AppTheme.darkWhiteInk : AppTheme.lightBlackInk)
-          : AppTheme.lightPrimaryGreen,
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFDC2626),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
+void showAppSnack(BuildContext context, String message, {bool isError = false}) {
+  final cleanMsg = message.replaceFirst(RegExp(r'^(ApiException|Exception):\s*'), '').trim();
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.clearSnackBars();
+  messenger.showSnackBar(
+    SnackBar(
+      content: Row(
+        children: [
+          Icon(
+            isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+            color: Colors.white,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              cleanMsg.isEmpty ? (isError ? 'Something went wrong' : 'Done') : cleanMsg,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
+      backgroundColor: isError ? const Color(0xFFDC2626) : AppTheme.lightPrimaryGreen,
       behavior: SnackBarBehavior.floating,
+      duration: Duration(seconds: isError ? 5 : 3),
     ),
   );
 }

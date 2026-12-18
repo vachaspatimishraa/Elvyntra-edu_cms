@@ -7,6 +7,8 @@ coverage/
 .env
 backend/storage/
 frontend/build/
+frontend/android/build/
+frontend/android/.kotlin/
 frontend/.dart_tool/
 frontend/.flutter-plugins*
 frontend/windows/flutter/ephemeral/

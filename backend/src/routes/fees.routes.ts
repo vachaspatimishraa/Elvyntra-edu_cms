@@ -9,7 +9,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { formatDualBranding, type OrganizationRow } from '../utils/branding.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, nextSequenceNo, roundMoney } from '../utils/validation.js';
+import { assertOrgScoped, nextSequenceNo, programDisplaySql, roundMoney } from '../utils/validation.js';
 
 export const feesRouter = Router();
 feesRouter.use(requireAuth, requireTenant);
@@ -100,7 +100,7 @@ feesRouter.get(
   asyncHandler(async (req, res) => {
     const db = getDb();
     const structures = await db.query<Record<string, unknown>>(
-      `SELECT fs.*, p.name AS program_name, c.name AS cohort_name, ses.name AS session_name
+      `SELECT fs.*, ${programDisplaySql('p')} AS program_name, c.name AS cohort_name, ses.name AS session_name
        FROM fee_structures fs
        JOIN academic_programs p ON p.id = fs.program_id
        LEFT JOIN academic_cohorts c ON c.id = fs.cohort_id
@@ -217,7 +217,7 @@ feesRouter.get(
              s.admission_no,
              s.program_id,
              s.cohort_id,
-             p.name AS program_name,
+             ${programDisplaySql('p')} AS program_name,
              c.name AS cohort_name,
              ROUND((p0.total_amount - p0.discount_amount + p0.fine_amount - p0.paid_amount)::numeric, 2)::double precision AS balance_amount
       FROM paged p0
@@ -317,7 +317,7 @@ feesRouter.get(
               s.first_name || ' ' || s.last_name AS student_name,
               s.admission_no, s.phone AS student_phone,
               s.program_id, s.cohort_id,
-              p.name AS program_name, c.name AS cohort_name,
+              ${programDisplaySql('p')} AS program_name, c.name AS cohort_name,
               ROUND((fi.total_amount - fi.discount_amount + fi.fine_amount - fi.paid_amount)::numeric, 2)::double precision AS balance_amount
        FROM fee_invoices fi
        JOIN students s ON s.id = fi.student_id
@@ -523,7 +523,7 @@ feesRouter.get(
        SELECT p0.*, fi.invoice_no, fi.title AS invoice_title,
               s.first_name || ' ' || s.last_name AS student_name, s.admission_no,
               s.program_id, s.cohort_id,
-              p.name AS program_name, c.name AS cohort_name,
+              ${programDisplaySql('p')} AS program_name, c.name AS cohort_name,
               u.full_name AS collected_by_name
        FROM paged p0
        JOIN fee_invoices fi ON fi.id = p0.invoice_id
@@ -608,7 +608,7 @@ feesRouter.get(
     const payment = await db.queryOne(
       `SELECT fp.*, fi.invoice_no, fi.title AS invoice_title, fi.total_amount, fi.discount_amount, fi.fine_amount, fi.paid_amount,
               s.first_name || ' ' || s.last_name AS student_name, s.admission_no, s.roll_no,
-              p.name AS program_name, c.name AS cohort_name,
+              ${programDisplaySql('p')} AS program_name, c.name AS cohort_name,
               u.full_name AS collected_by_name
        FROM fee_payments fp
        JOIN fee_invoices fi ON fi.id = fp.invoice_id
@@ -659,7 +659,7 @@ feesRouter.get(
               s.first_name || ' ' || s.last_name AS student_name,
               s.admission_no, s.phone AS student_phone,
               s.program_id, s.cohort_id,
-              p.name AS program_name, c.name AS cohort_name,
+              ${programDisplaySql('p')} AS program_name, c.name AS cohort_name,
               ROUND((p0.total_amount - p0.discount_amount + p0.fine_amount - p0.paid_amount)::numeric, 2)::double precision AS balance_amount
        FROM paged p0
        JOIN students s ON s.id = p0.student_id

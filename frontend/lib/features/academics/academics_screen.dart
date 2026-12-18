@@ -82,7 +82,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
             children: [
               TextField(controller: name, decoration: InputDecoration(labelText: '${vocab.programLabel} Name')),
               const SizedBox(height: 10),
-              TextField(controller: code, decoration: const InputDecoration(labelText: 'Code (e.g., G11 / BCA)')),
+              TextField(controller: code, decoration: const InputDecoration(labelText: 'Code (Optional, e.g., PCM / BCA)')),
               const SizedBox(height: 10),
               TextField(controller: duration, decoration: const InputDecoration(labelText: 'Duration Label')),
             ],
@@ -95,7 +95,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
               try {
                 await ref.read(apiClientProvider).post('/academics/programs', data: {
                   'name': name.text.trim(),
-                  'code': code.text.trim(),
+                  if (code.text.trim().isNotEmpty) 'code': code.text.trim(),
                   'programKind': vocab.isCollege ? 'college_course' : 'school_class',
                   'durationLabel': duration.text.trim(),
                 });
@@ -142,7 +142,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   items: _programs
                       .map((p) => DropdownMenuItem(
                             value: '${p['id']}',
-                            child: Text('${p['name']}', overflow: TextOverflow.ellipsis),
+                            child: Text(formatProgramLabel(p['name'], p['code']), overflow: TextOverflow.ellipsis),
                           ))
                       .toList(),
                   onChanged: (v) => setS(() => selectedProgram = v ?? selectedProgram),
@@ -592,19 +592,41 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (_, i) {
                     final p = _programs[i];
+                    final label = formatProgramLabel(p['name'], p['code']);
+                    final canManage = auth.user?.canManageAcademics == true;
                     return ResponsiveEntityCard(
                       onTap: () => _showStudentsDialog(
-                        title: '${p['name']} (${p['code']}) — Enrolled Students',
+                        title: '$label — Enrolled Students',
                         programId: '${p['id']}',
                       ),
                       leading: const Icon(Icons.class_outlined),
-                      title: Text('${p['name']} (${p['code']})'),
+                      title: Text(label),
                       subtitle: Text(
                         '${p['duration_label'] ?? ''} • Branch: ${p['branch_name'] ?? 'All'} • '
                         'Students: ${p['student_count'] ?? 0}',
                       ),
                       trailingWidgets: [
                         StatusBadge('${p['program_kind']}'),
+                        if (canManage)
+                          IconButton(
+                            tooltip: 'Delete ${auth.vocab.programLabel}',
+                            icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                            onPressed: () async {
+                              final ok = await confirmDeleteDialog(
+                                context,
+                                title: 'Delete ${auth.vocab.programLabel}?',
+                                message: 'Permanently delete "$label"?',
+                              );
+                              if (!ok || !context.mounted) return;
+                              try {
+                                await ref.read(apiClientProvider).delete('/academics/programs/${p['id']}');
+                                await _load();
+                                if (context.mounted) showAppSnack(context, '${auth.vocab.programLabel} deleted');
+                              } catch (e) {
+                                if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                              }
+                            },
+                          ),
                         const Icon(Icons.chevron_right),
                       ],
                     );
@@ -615,6 +637,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (_, i) {
                     final c = _cohorts[i];
+                    final canManage = auth.user?.canManageAcademics == true;
                     return ResponsiveEntityCard(
                       onTap: () => _showStudentsDialog(
                         title: '${c['program_name']} — ${c['name']} — Enrolled Students',
@@ -628,6 +651,26 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                       ),
                       trailingWidgets: [
                         StatusBadge('${c['cohort_kind']}'),
+                        if (canManage)
+                          IconButton(
+                            tooltip: 'Delete ${auth.vocab.cohortLabel}',
+                            icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                            onPressed: () async {
+                              final ok = await confirmDeleteDialog(
+                                context,
+                                title: 'Delete ${auth.vocab.cohortLabel}?',
+                                message: 'Permanently delete "${c['program_name']} — ${c['name']}"?',
+                              );
+                              if (!ok || !context.mounted) return;
+                              try {
+                                await ref.read(apiClientProvider).delete('/academics/cohorts/${c['id']}');
+                                await _load();
+                                if (context.mounted) showAppSnack(context, '${auth.vocab.cohortLabel} deleted');
+                              } catch (e) {
+                                if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                              }
+                            },
+                          ),
                         const Icon(Icons.chevron_right),
                       ],
                     );
@@ -640,11 +683,34 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                     final s = _subjects[i];
                     final cohortPart = s['cohort_name'] != null ? ' • ${s['cohort_name']}' : '';
                     final yearPart = s['academic_year'] != null ? ' • ${s['academic_year']}' : '';
+                    final canManage = auth.user?.canManageAcademics == true;
                     return ResponsiveEntityCard(
                       leading: const Icon(Icons.menu_book_outlined),
                       title: Text('${s['name']} (${s['code']})'),
                       subtitle: Text('${s['program_name']}$cohortPart$yearPart • ${auth.vocab.teacherLabel}: ${s['teacher_name'] ?? '-'} • Credits: ${s['credits']}'),
-                      trailingWidgets: [StatusBadge('${s['subject_type']}')],
+                      trailingWidgets: [
+                        StatusBadge('${s['subject_type']}'),
+                        if (canManage)
+                          IconButton(
+                            tooltip: 'Delete Subject',
+                            icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
+                            onPressed: () async {
+                              final ok = await confirmDeleteDialog(
+                                context,
+                                title: 'Delete Subject?',
+                                message: 'Permanently delete "${s['name']} (${s['code']})"?',
+                              );
+                              if (!ok || !context.mounted) return;
+                              try {
+                                await ref.read(apiClientProvider).delete('/academics/subjects/${s['id']}');
+                                await _load();
+                                if (context.mounted) showAppSnack(context, 'Subject deleted');
+                              } catch (e) {
+                                if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                              }
+                            },
+                          ),
+                      ],
                     );
                   },
                 ),

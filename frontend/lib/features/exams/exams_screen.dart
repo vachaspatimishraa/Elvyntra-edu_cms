@@ -899,6 +899,12 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
                                                 IconButton(
                                                   tooltip: 'Delete Exam',
                                                   onPressed: () async {
+                                                    final ok = await confirmDeleteDialog(
+                                                      context,
+                                                      title: 'Delete Exam?',
+                                                      message: 'Permanently delete "${ex['name']}"?',
+                                                    );
+                                                    if (!ok || !context.mounted) return;
                                                     try {
                                                       await ref.read(apiClientProvider).delete('/exams/${ex['id']}');
                                                       await _load();
@@ -1020,6 +1026,13 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
                                             IconButton(
                                               tooltip: 'Remove Slot',
                                               onPressed: () async {
+                                                final ok = await confirmDeleteDialog(
+                                                  context,
+                                                  title: 'Remove Timetable Slot?',
+                                                  message: 'Remove "${sl['subject_name']}" from this exam timetable?',
+                                                  confirmLabel: 'Remove',
+                                                );
+                                                if (!ok || !context.mounted) return;
                                                 try {
                                                   await ref.read(apiClientProvider).delete('/exams/timetable/${sl['id']}');
                                                   await _loadExamSlots();
@@ -1167,6 +1180,12 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
                                                 IconButton(
                                                   tooltip: 'Delete Admit Card',
                                                   onPressed: () async {
+                                                    final ok = await confirmDeleteDialog(
+                                                      context,
+                                                      title: 'Delete Admit Card?',
+                                                      message: 'Permanently delete admit card for "${ac['student_name']}"?',
+                                                    );
+                                                    if (!ok || !context.mounted) return;
                                                     try {
                                                       await ref.read(apiClientProvider).delete('/exams/admit-cards/${ac['id']}');
                                                       await _loadAdmitCards();

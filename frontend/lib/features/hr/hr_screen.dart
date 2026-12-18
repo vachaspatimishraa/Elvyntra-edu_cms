@@ -832,9 +832,19 @@ class _HrScreenState extends ConsumerState<HrScreen> with SingleTickerProviderSt
                                               tooltip: 'Delete Unpaid Payroll Run',
                                               icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onSurface),
                                               onPressed: () async {
-                                                await ref.read(apiClientProvider).delete('/hr/payroll/runs/${r['id']}');
-                                                await _load();
-                                                if (context.mounted) showAppSnack(context, 'Payroll run deleted');
+                                                final ok = await confirmDeleteDialog(
+                                                  context,
+                                                  title: 'Delete Payroll Run?',
+                                                  message: 'Permanently delete unpaid payroll run for "${r['month_label']}"?',
+                                                );
+                                                if (!ok || !context.mounted) return;
+                                                try {
+                                                  await ref.read(apiClientProvider).delete('/hr/payroll/runs/${r['id']}');
+                                                  await _load();
+                                                  if (context.mounted) showAppSnack(context, 'Payroll run deleted');
+                                                } catch (e) {
+                                                  if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                                }
                                               },
                                             ),
                                           ],

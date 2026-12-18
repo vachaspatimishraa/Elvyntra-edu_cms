@@ -310,6 +310,26 @@ organizationsRouter.post(
   }),
 );
 
+organizationsRouter.delete(
+  '/branches/:id',
+  requireTenant,
+  requireRoles('super_admin'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const existing = await db.queryOne<{ id: string; is_main: number }>(
+      'SELECT id, is_main FROM branches WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Branch not found');
+    const total = (await db.queryOne<{ cnt: number }>('SELECT COUNT(*)::int AS cnt FROM branches WHERE organization_id = $1', [req.tenantId]))?.cnt ?? 0;
+    if (total <= 1) {
+      throw new AppError('Cannot delete the last remaining branch', 400, 'CANNOT_DELETE_LAST_BRANCH');
+    }
+    await db.run('DELETE FROM branches WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
+    res.json({ deleted: true });
+  }),
+);
+
 // Academic Sessions
 organizationsRouter.get(
   '/sessions',
@@ -365,6 +385,25 @@ organizationsRouter.patch(
       await db.run('UPDATE academic_sessions SET is_active = 1 WHERE id = $1', [req.params.id]);
     });
     res.json({ item: await getDb().queryOne('SELECT * FROM academic_sessions WHERE id = $1', [req.params.id]) });
+  }),
+);
+
+organizationsRouter.delete(
+  '/sessions/:id',
+  requireTenant,
+  requireRoles('super_admin'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const existing = await db.queryOne<{ id: string; is_active: number }>(
+      'SELECT id, is_active FROM academic_sessions WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Academic session not found');
+    if (existing.is_active === 1) {
+      throw new AppError('Cannot delete the active academic session. Activate another session first.', 400, 'CANNOT_DELETE_ACTIVE_SESSION');
+    }
+    await db.run('DELETE FROM academic_sessions WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
+    res.json({ deleted: true });
   }),
 );
 

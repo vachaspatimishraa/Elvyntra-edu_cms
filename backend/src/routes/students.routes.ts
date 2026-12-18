@@ -9,7 +9,7 @@ import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, nextSequenceNo, unlinkSafe } from '../utils/validation.js';
+import { assertOrgScoped, nextSequenceNo, programDisplaySql, unlinkSafe } from '../utils/validation.js';
 
 export const studentsRouter = Router();
 studentsRouter.use(requireAuth, requireTenant);
@@ -153,7 +153,7 @@ studentsRouter.get(
           ORDER BY s.created_at DESC
           LIMIT ? OFFSET ?
         )
-        SELECT p0.*, pr.name AS program_name, c.name AS cohort_name, b.name AS branch_name, ses.name AS session_name
+        SELECT p0.*, ${programDisplaySql('pr')} AS program_name, c.name AS cohort_name, b.name AS branch_name, ses.name AS session_name
                ${docsSelect}
                ${feeSelect}
         FROM paged p0
@@ -173,7 +173,7 @@ studentsRouter.get(
           ORDER BY s.created_at DESC
           LIMIT ? OFFSET ?
         )
-        SELECT p0.*, pr.name AS program_name, c.name AS cohort_name, b.name AS branch_name, ses.name AS session_name
+        SELECT p0.*, ${programDisplaySql('pr')} AS program_name, c.name AS cohort_name, b.name AS branch_name, ses.name AS session_name
         FROM paged p0
         LEFT JOIN academic_programs pr ON pr.id = p0.program_id
         LEFT JOIN academic_cohorts c ON c.id = p0.cohort_id
@@ -200,7 +200,7 @@ studentsRouter.get(
     const canViewAttendance = hasAny('students.view', 'students.manage', 'attendance.students.view', 'attendance.students.mark');
 
     const student = await db.queryOne<Record<string, unknown>>(
-      `SELECT s.*, p.name AS program_name, c.name AS cohort_name, b.name AS branch_name, ses.name AS session_name
+      `SELECT s.*, ${programDisplaySql('p')} AS program_name, c.name AS cohort_name, b.name AS branch_name, ses.name AS session_name
        FROM students s
        LEFT JOIN academic_programs p ON p.id = s.program_id
        LEFT JOIN academic_cohorts c ON c.id = s.cohort_id

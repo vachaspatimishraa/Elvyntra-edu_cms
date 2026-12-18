@@ -8,7 +8,7 @@ import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, nextSequenceNo } from '../utils/validation.js';
+import { assertOrgScoped, nextSequenceNo, programDisplaySql } from '../utils/validation.js';
 
 export const admissionsRouter = Router();
 admissionsRouter.use(requireAuth, requireTenant);
@@ -145,7 +145,7 @@ admissionsRouter.get(
         ORDER BY i.updated_at DESC, i.created_at DESC
         LIMIT ? OFFSET ?
       )
-      SELECT p0.*, p.name AS target_program_name, c.name AS target_cohort_name, s.name AS target_session_name,
+      SELECT p0.*, ${programDisplaySql('p')} AS target_program_name, c.name AS target_cohort_name, s.name AS target_session_name,
              u.full_name AS counselor_name,
              (SELECT COUNT(*)::int FROM inquiry_followups f WHERE f.organization_id = p0.organization_id AND f.inquiry_id = p0.id) AS followup_count,
              (SELECT f.next_followup_at FROM inquiry_followups f

@@ -4,6 +4,10 @@ import { env } from '../config/env.js';
 import type { DbClient } from '../db/connection.js';
 import { NotFoundError } from './errors.js';
 
+export function programDisplaySql(alias = 'p'): string {
+  return `CASE WHEN NULLIF(TRIM(${alias}.code), '') IS NOT NULL THEN ${alias}.name || ' (' || ${alias}.code || ')' ELSE ${alias}.name END`;
+}
+
 /**
  * Returns the next sequential document/record code for an organization using
  * an O(1) persistent counter row instead of scanning all historical rows.

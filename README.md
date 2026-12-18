@@ -1,4 +1,4 @@
-# Elvyntra EduCRM
+# Elvyntra EDU-CMS
 
 White-label, multi-organization **School & College CRM** powered by **Elvyntra**, built with a **Node.js + TypeScript + SQLite (WAL)** backend and a responsive **Flutter** frontend targeting **Web Browser**, **Android**, **Linux Desktop**, and **Windows** (with iOS/macOS layout support).
 

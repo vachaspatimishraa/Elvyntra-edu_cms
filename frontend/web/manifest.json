@@ -1,11 +1,11 @@
 {
-    "name": "Elvyntra EduCRM",
+    "name": "Elvyntra EDU-CMS",
     "short_name": "Elvyntra",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#111827",
     "theme_color": "#111827",
-    "description": "Unified School & College Management CRM",
+    "description": "Unified School & College Management CMS",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

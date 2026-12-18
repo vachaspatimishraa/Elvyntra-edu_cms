@@ -18,6 +18,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _obscure = true;
+  String? _localError;
 
   @override
   void dispose() {
@@ -28,14 +29,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _submit() async {
     if (_emailCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
+      setState(() => _localError = 'Enter both email and password');
       showAppSnack(context, 'Enter both email and password', isError: true);
       return;
     }
+    setState(() => _localError = null);
     try {
       await ref.read(authProvider.notifier).login(_emailCtrl.text, _passCtrl.text);
       if (mounted) context.go('/dashboard');
     } catch (e) {
-      if (mounted) showAppSnack(context, e.toString(), isError: true);
+      final msg = e.toString().replaceFirst(RegExp(r'^(ApiException|Exception):\s*'), '').trim();
+      if (mounted) {
+        setState(() => _localError = msg.isEmpty ? 'Sign in failed' : msg);
+        showAppSnack(context, msg, isError: true);
+      }
     }
   }
 
@@ -193,6 +200,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ),
                             ),
                             const SizedBox(height: 8),
+                            if ((_localError ?? auth.error) != null && (_localError ?? auth.error)!.isNotEmpty) ...[
+                              Container(
+                                key: const Key('login_error_banner'),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFDC2626).withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: const Color(0xFFDC2626).withValues(alpha: 0.5)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.error_outline_rounded, color: Color(0xFFDC2626), size: 18),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        (_localError ?? auth.error)!.replaceFirst(RegExp(r'^(ApiException|Exception):\s*'), ''),
+                                        style: const TextStyle(
+                                          color: Color(0xFFDC2626),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                             if (auth.hasCachedSession) ...[
                               Container(
                                 padding: const EdgeInsets.all(10),

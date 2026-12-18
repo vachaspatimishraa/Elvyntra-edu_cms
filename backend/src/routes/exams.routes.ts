@@ -9,7 +9,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { formatDualBranding, type OrganizationRow } from '../utils/branding.js';
 import { AppError, ConflictError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, nextSequenceNo } from '../utils/validation.js';
+import { assertOrgScoped, nextSequenceNo, programDisplaySql } from '../utils/validation.js';
 
 export const examsRouter = Router();
 examsRouter.use(requireAuth, requireTenant);
@@ -59,7 +59,7 @@ examsRouter.get(
     const params: unknown[] = [req.tenantId];
     let sql = `
       SELECT e.*,
-             p.name AS program_name, p.code AS program_code, p.program_kind,
+             ${programDisplaySql('p')} AS program_name, p.code AS program_code, p.program_kind,
              c.name AS cohort_name,
              s.name AS session_name,
              (SELECT COUNT(*)::int FROM exam_timetable_slots ets WHERE ets.exam_id = e.id) AS slot_count,
@@ -137,7 +137,7 @@ examsRouter.post(
     );
 
     const created = await db.queryOne(
-      `SELECT e.*, p.name AS program_name, p.code AS program_code, c.name AS cohort_name, s.name AS session_name
+      `SELECT e.*, ${programDisplaySql('p')} AS program_name, p.code AS program_code, c.name AS cohort_name, s.name AS session_name
        FROM exams e
        JOIN academic_programs p ON p.id = e.program_id
        JOIN academic_sessions s ON s.id = e.session_id
@@ -452,7 +452,7 @@ examsRouter.get(
               e.name AS exam_name, e.exam_type, e.start_date, e.end_date, e.exam_center, e.academic_year AS exam_academic_year,
               s.first_name || ' ' || s.last_name AS student_name,
               s.admission_no, s.roll_no, s.academic_year, s.semester,
-              p.name AS program_name, c.name AS cohort_name,
+              ${programDisplaySql('p')} AS program_name, c.name AS cohort_name,
               (SELECT COUNT(*)::int FROM exam_timetable_slots ets WHERE ets.exam_id = e.id) AS slot_count
        FROM admit_cards ac
        JOIN exams e ON e.id = ac.exam_id
@@ -586,7 +586,7 @@ examsRouter.get(
               s.first_name || ' ' || s.last_name AS student_name,
               s.admission_no, s.roll_no, s.dob, s.gender, s.phone AS student_phone, s.email AS student_email,
               s.academic_year, s.semester,
-              p.name AS program_name, p.code AS program_code, p.program_kind,
+              ${programDisplaySql('p')} AS program_name, p.code AS program_code, p.program_kind,
               c.name AS cohort_name,
               e.name AS exam_name, e.exam_type, e.start_date, e.end_date,
               e.exam_center, e.instructions, e.academic_year AS exam_academic_year,

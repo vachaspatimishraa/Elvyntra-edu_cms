@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS academic_programs (
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
-  code TEXT NOT NULL,
+  code TEXT,
   program_kind TEXT NOT NULL CHECK (program_kind IN ('school_class', 'college_course')),
   duration_label TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,

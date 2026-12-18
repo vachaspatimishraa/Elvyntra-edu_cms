@@ -121,7 +121,7 @@ void main() {
 
   test('BrandConfig and TenantBranding preserve dual-layer white-label metadata', () {
     expect(BrandConfig.companyName, 'Elvyntra');
-    expect(BrandConfig.appName, 'Elvyntra EduCRM');
+    expect(BrandConfig.appName, 'Elvyntra EDU-CMS');
     expect(BrandConfig.poweredByText, 'Powered by Elvyntra');
 
     final tenant = TenantBranding.fromJson({

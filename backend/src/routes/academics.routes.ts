@@ -7,7 +7,7 @@ import { requirePermission } from '../middleware/rbac.js';
 import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError, ConflictError, NotFoundError } from '../utils/errors.js';
-import { assertOrgScoped } from '../utils/validation.js';
+import { assertOrgScoped, programDisplaySql } from '../utils/validation.js';
 
 export const academicsRouter = Router();
 academicsRouter.use(requireAuth, requireTenant);
@@ -33,7 +33,7 @@ academicsRouter.get(
   requirePermission(...ACADEMICS_READ_PERMS),
   asyncHandler(async (req, res) => {
     const items = await getDb().query(
-      `SELECT p.*, b.name AS branch_name,
+      `SELECT p.*, ${programDisplaySql('p')} AS display_name, b.name AS branch_name,
               (SELECT COUNT(*)::int FROM students st WHERE st.program_id = p.id) AS student_count
        FROM academic_programs p
        LEFT JOIN branches b ON b.id = p.branch_id
@@ -51,7 +51,7 @@ academicsRouter.post(
   asyncHandler(async (req, res) => {
     const schema = z.object({
       name: z.string().min(1),
-      code: z.string().min(1),
+      code: z.string().optional(),
       programKind: z.enum(['school_class', 'college_course']),
       branchId: z.string().optional(),
       durationLabel: z.string().optional(),
@@ -61,6 +61,7 @@ academicsRouter.post(
     const db = getDb();
     await assertOrgScoped(db, 'branches', data.branchId, req.tenantId!, 'Branch');
     const id = uuidv4();
+    const cleanCode = data.code?.trim() ? data.code.trim().toUpperCase() : null;
     await db.run(
       `INSERT INTO academic_programs (id, organization_id, branch_id, name, code, program_kind, duration_label, sort_order)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -69,7 +70,7 @@ academicsRouter.post(
         req.tenantId,
         data.branchId || null,
         data.name.trim(),
-        data.code.trim().toUpperCase(),
+        cleanCode,
         data.programKind,
         data.durationLabel || null,
         data.sortOrder ?? 0,
@@ -124,7 +125,7 @@ academicsRouter.get(
       params.push(programId);
     }
     const items = await getDb().query(
-      `SELECT c.*, p.name AS program_name, p.code AS program_code, s.name AS session_name,
+      `SELECT c.*, ${programDisplaySql('p')} AS program_name, p.code AS program_code, s.name AS session_name,
               TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS class_teacher_name,
               (SELECT COUNT(*)::int FROM students st WHERE st.cohort_id = c.id) AS student_count
        FROM academic_cohorts c
@@ -230,7 +231,7 @@ academicsRouter.get(
       params.push(academicYear);
     }
     const items = await getDb().query(
-      `SELECT s.*, p.name AS program_name, c.name AS cohort_name,
+      `SELECT s.*, ${programDisplaySql('p')} AS program_name, c.name AS cohort_name,
               TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS teacher_name
        FROM subjects s
        JOIN academic_programs p ON p.id = s.program_id
@@ -298,7 +299,7 @@ academicsRouter.get(
     }
     const items = await getDb().query(
       `SELECT t.*, sub.name AS subject_name, sub.code AS subject_code,
-              c.name AS cohort_name, p.name AS program_name,
+              c.name AS cohort_name, ${programDisplaySql('p')} AS program_name,
               TRIM(COALESCE(e.first_name, '') || ' ' || COALESCE(e.last_name, '')) AS teacher_name
        FROM timetable_slots t
        JOIN subjects sub ON sub.id = t.subject_id
@@ -398,6 +399,19 @@ academicsRouter.delete(
       req.tenantId,
     ]);
     if (info.rowCount === 0) throw new NotFoundError('Timetable slot not found');
+    res.json({ deleted: true });
+  }),
+);
+
+academicsRouter.delete(
+  '/subjects/:id',
+  requirePermission('academics.manage'),
+  asyncHandler(async (req, res) => {
+    const info = await getDb().run('DELETE FROM subjects WHERE id = $1 AND organization_id = $2', [
+      req.params.id,
+      req.tenantId,
+    ]);
+    if (info.rowCount === 0) throw new NotFoundError('Subject not found');
     res.json({ deleted: true });
   }),
 );
