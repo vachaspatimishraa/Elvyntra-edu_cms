@@ -87,11 +87,11 @@ class AppTheme {
           )
         : ColorScheme.light(
             primary: effectivePrimary,
-            onPrimary: offWhite,
-            primaryContainer: const Color(0xFFECFCCB),
+            onPrimary: carbonBlack,
+            primaryContainer: signalLime,
             onPrimaryContainer: carbonBlack,
-            secondary: effectiveSecondary,
-            onSecondary: carbonBlack,
+            secondary: carbonBlack,
+            onSecondary: Colors.white,
             secondaryContainer: const Color(0xFFF1F5F9),
             onSecondaryContainer: carbonBlack,
             surface: lightCardWhite,

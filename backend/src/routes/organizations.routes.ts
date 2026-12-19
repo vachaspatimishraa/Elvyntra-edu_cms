@@ -24,7 +24,8 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { formatDualBranding, type OrganizationRow } from '../utils/branding.js';
 import { AppError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, matchesMagicBytes, unlinkSafe } from '../utils/validation.js';
+import { assertOrgScoped, matchesMagicBytes, nextSequenceNo, unlinkSafe } from '../utils/validation.js';
+import { maskSecret, sendOrgWhatsappMessage } from '../utils/whatsapp.js';
 
 export const organizationsRouter = Router();
 organizationsRouter.use(requireAuth);
@@ -330,6 +331,274 @@ organizationsRouter.delete(
   }),
 );
 
+organizationsRouter.patch(
+  '/branches/:id/geofence',
+  requireTenant,
+  requireRoles('super_admin', 'org_admin'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      latitude: z.number().min(-90).max(90).nullable(),
+      longitude: z.number().min(-180).max(180).nullable(),
+      geofenceRadiusMeters: z.number().int().min(20).max(10000).default(150),
+      geofenceEnabled: z.boolean().default(true),
+    });
+    const data = schema.parse(req.body);
+    if (data.geofenceEnabled && (data.latitude === null || data.longitude === null)) {
+      throw new AppError('Latitude and longitude are required when enabling geofencing', 400, 'COORDS_REQUIRED');
+    }
+    const db = getDb();
+    const existing = await db.queryOne('SELECT id FROM branches WHERE id = $1 AND organization_id = $2', [
+      req.params.id,
+      req.tenantId,
+    ]);
+    if (!existing) throw new NotFoundError('Branch not found');
+    await db.run(
+      `UPDATE branches SET
+         latitude = $1,
+         longitude = $2,
+         geofence_radius_meters = $3,
+         geofence_enabled = $4
+       WHERE id = $5 AND organization_id = $6`,
+      [
+        data.latitude,
+        data.longitude,
+        data.geofenceRadiusMeters,
+        data.geofenceEnabled ? 1 : 0,
+        req.params.id,
+        req.tenantId,
+      ],
+    );
+    const item = await db.queryOne('SELECT * FROM branches WHERE id = $1', [req.params.id]);
+    res.json({ item });
+  }),
+);
+
+organizationsRouter.get(
+  '/integrations',
+  requireTenant,
+  requireRoles('super_admin', 'org_admin'),
+  asyncHandler(async (req, res) => {
+    const row = await getDb().queryOne<{
+      id: string;
+      public_portal_enabled: number;
+      upi_id: string | null;
+      upi_payee_name: string | null;
+      payment_gateway_provider: string;
+      payment_gateway_key: string | null;
+      payment_gateway_secret: string | null;
+      payment_webhook_secret: string | null;
+      whatsapp_provider: string;
+      whatsapp_api_url: string | null;
+      whatsapp_api_token: string | null;
+      whatsapp_phone_number_id: string | null;
+      whatsapp_sender_number: string | null;
+      whatsapp_enabled: number;
+      whatsapp_notify_absent: number;
+      whatsapp_notify_fee_due: number;
+      whatsapp_notify_admission: number;
+    }>(
+      `SELECT id, public_portal_enabled, upi_id, upi_payee_name, payment_gateway_provider,
+              payment_gateway_key, payment_gateway_secret, payment_webhook_secret,
+              whatsapp_provider, whatsapp_api_url, whatsapp_api_token,
+              whatsapp_phone_number_id, whatsapp_sender_number, whatsapp_enabled,
+              whatsapp_notify_absent, whatsapp_notify_fee_due, whatsapp_notify_admission
+       FROM organizations WHERE id = $1`,
+      [req.tenantId],
+    );
+    if (!row) throw new NotFoundError('Organization not found');
+    res.json({
+      whatsapp: {
+        provider: row.whatsapp_provider || 'none',
+        apiUrl: row.whatsapp_api_url,
+        apiTokenMasked: maskSecret(row.whatsapp_api_token),
+        hasApiToken: Boolean(row.whatsapp_api_token),
+        phoneNumberId: row.whatsapp_phone_number_id,
+        senderNumber: row.whatsapp_sender_number,
+        enabled: Number(row.whatsapp_enabled) === 1,
+        notifyAbsent: Number(row.whatsapp_notify_absent) === 1,
+        notifyFeeDue: Number(row.whatsapp_notify_fee_due) === 1,
+        notifyAdmission: Number(row.whatsapp_notify_admission) === 1,
+      },
+      payment: {
+        publicPortalEnabled: Number(row.public_portal_enabled ?? 1) === 1,
+        upiId: row.upi_id,
+        upiPayeeName: row.upi_payee_name,
+        provider: row.payment_gateway_provider || 'none',
+        gatewayKey: row.payment_gateway_key,
+        gatewaySecretMasked: maskSecret(row.payment_gateway_secret),
+        hasGatewaySecret: Boolean(row.payment_gateway_secret),
+        webhookSecretMasked: maskSecret(row.payment_webhook_secret),
+        hasWebhookSecret: Boolean(row.payment_webhook_secret),
+      },
+    });
+  }),
+);
+
+organizationsRouter.put(
+  '/whatsapp-config',
+  requireTenant,
+  requireRoles('super_admin', 'org_admin'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      provider: z.enum(['none', 'meta_cloud', 'twilio', 'custom_webhook']),
+      apiUrl: z.string().max(500).optional().nullable(),
+      apiToken: z.string().max(1000).optional().nullable(),
+      clearApiToken: z.boolean().optional(),
+      phoneNumberId: z.string().max(160).optional().nullable(),
+      senderNumber: z.string().max(40).optional().nullable(),
+      enabled: z.boolean().default(false),
+      notifyAbsent: z.boolean().default(true),
+      notifyFeeDue: z.boolean().default(true),
+      notifyAdmission: z.boolean().default(true),
+    });
+    const data = schema.parse(req.body);
+    const db = getDb();
+    const existing = await db.queryOne<{ whatsapp_api_token: string | null }>(
+      'SELECT whatsapp_api_token FROM organizations WHERE id = $1',
+      [req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Organization not found');
+
+    const nextToken = data.clearApiToken
+      ? null
+      : data.apiToken?.trim()
+        ? data.apiToken.trim()
+        : existing.whatsapp_api_token;
+
+    await db.run(
+      `UPDATE organizations SET
+         whatsapp_provider = $1,
+         whatsapp_api_url = $2,
+         whatsapp_api_token = $3,
+         whatsapp_phone_number_id = $4,
+         whatsapp_sender_number = $5,
+         whatsapp_enabled = $6,
+         whatsapp_notify_absent = $7,
+         whatsapp_notify_fee_due = $8,
+         whatsapp_notify_admission = $9
+       WHERE id = $10`,
+      [
+        data.provider,
+        data.apiUrl?.trim() || null,
+        nextToken,
+        data.phoneNumberId?.trim() || null,
+        data.senderNumber?.trim() || null,
+        data.enabled && data.provider !== 'none' ? 1 : 0,
+        data.notifyAbsent ? 1 : 0,
+        data.notifyFeeDue ? 1 : 0,
+        data.notifyAdmission ? 1 : 0,
+        req.tenantId,
+      ],
+    );
+
+    res.json({
+      saved: true,
+      whatsapp: {
+        provider: data.provider,
+        apiUrl: data.apiUrl?.trim() || null,
+        apiTokenMasked: maskSecret(nextToken),
+        hasApiToken: Boolean(nextToken),
+        phoneNumberId: data.phoneNumberId?.trim() || null,
+        senderNumber: data.senderNumber?.trim() || null,
+        enabled: data.enabled && data.provider !== 'none',
+        notifyAbsent: data.notifyAbsent,
+        notifyFeeDue: data.notifyFeeDue,
+        notifyAdmission: data.notifyAdmission,
+      },
+    });
+  }),
+);
+
+organizationsRouter.post(
+  '/whatsapp-config/test',
+  requireTenant,
+  requireRoles('super_admin', 'org_admin'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      phone: z.string().min(6).max(30),
+      message: z.string().min(2).max(1000).optional(),
+    });
+    const data = schema.parse(req.body);
+    const org = await getDb().queryOne<{ name: string }>('SELECT name FROM organizations WHERE id = $1', [
+      req.tenantId,
+    ]);
+    const result = await sendOrgWhatsappMessage({
+      organizationId: req.tenantId!,
+      toPhone: data.phone,
+      recipientName: 'Admin Test',
+      recipientType: 'custom',
+      eventType: 'config_test',
+      messageBody:
+        data.message?.trim() ||
+        `Hello from ${org?.name || 'Elvyntra EduCRM'}! Your organization WhatsApp API integration is active.`,
+      sentBy: req.user!.id,
+    });
+    res.json({ result });
+  }),
+);
+
+organizationsRouter.put(
+  '/payment-config',
+  requireTenant,
+  requireRoles('super_admin', 'org_admin'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      publicPortalEnabled: z.boolean().optional(),
+      upiId: z.string().max(120).optional().nullable(),
+      upiPayeeName: z.string().max(120).optional().nullable(),
+      provider: z.enum(['none', 'upi_intent', 'razorpay', 'cashfree']),
+      gatewayKey: z.string().max(255).optional().nullable(),
+      gatewaySecret: z.string().max(500).optional().nullable(),
+      webhookSecret: z.string().max(500).optional().nullable(),
+    });
+    const data = schema.parse(req.body);
+    const db = getDb();
+    const existing = await db.queryOne<{
+      public_portal_enabled: number;
+      payment_gateway_secret: string | null;
+      payment_webhook_secret: string | null;
+    }>(
+      'SELECT public_portal_enabled, payment_gateway_secret, payment_webhook_secret FROM organizations WHERE id = $1',
+      [req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Organization not found');
+
+    const nextGatewaySecret = data.gatewaySecret?.trim()
+      ? data.gatewaySecret.trim()
+      : existing.payment_gateway_secret;
+    const nextWebhookSecret = data.webhookSecret?.trim()
+      ? data.webhookSecret.trim()
+      : existing.payment_webhook_secret;
+
+    await db.run(
+      `UPDATE organizations SET
+         public_portal_enabled = $1,
+         upi_id = $2,
+         upi_payee_name = $3,
+         payment_gateway_provider = $4,
+         payment_gateway_key = $5,
+         payment_gateway_secret = $6,
+         payment_webhook_secret = $7
+       WHERE id = $8`,
+      [
+        data.publicPortalEnabled === undefined
+          ? existing.public_portal_enabled
+          : data.publicPortalEnabled
+            ? 1
+            : 0,
+        data.upiId?.trim() || null,
+        data.upiPayeeName?.trim() || null,
+        data.provider,
+        data.gatewayKey?.trim() || null,
+        nextGatewaySecret,
+        nextWebhookSecret,
+        req.tenantId,
+      ],
+    );
+    res.json({ saved: true });
+  }),
+);
+
 // Academic Sessions
 organizationsRouter.get(
   '/sessions',
@@ -421,20 +690,23 @@ organizationsRouter.get(
   }),
 );
 
-function serializeManagedUser(row: {
-  id: string;
-  organization_id: string | null;
-  branch_id: string | null;
-  branch_name?: string | null;
-  email: string;
-  full_name: string;
-  role: UserRole;
-  modules_json: string | null;
-  permissions_json: string | null;
-  phone: string | null;
-  is_active: number;
-  created_at: string;
-}) {
+function serializeManagedUser(
+  row: {
+    id: string;
+    organization_id: string | null;
+    branch_id: string | null;
+    branch_name?: string | null;
+    email: string;
+    full_name: string;
+    role: UserRole;
+    modules_json: string | null;
+    permissions_json: string | null;
+    phone: string | null;
+    is_active: number;
+    created_at: string;
+  },
+  teachingScopes: Record<string, unknown>[] = [],
+) {
   const access = resolveEffectiveAccess(row.role, row.modules_json, row.permissions_json);
   return {
     id: row.id,
@@ -449,7 +721,76 @@ function serializeManagedUser(row: {
     phone: row.phone,
     is_active: row.is_active,
     created_at: row.created_at,
+    teaching_scopes: teachingScopes,
   };
+}
+
+const teachingScopeItemSchema = z.object({
+  programId: z.string().min(1),
+  cohortId: z.string().nullable().optional(),
+  subjectId: z.string().nullable().optional(),
+  canManageStudents: z.boolean().default(false),
+  canMarkAttendance: z.boolean().default(true),
+  canPostNotes: z.boolean().default(true),
+});
+
+async function replaceUserTeachingScopes(
+  db: ReturnType<typeof getDb>,
+  organizationId: string,
+  userId: string,
+  scopes: Array<z.infer<typeof teachingScopeItemSchema>>,
+): Promise<void> {
+  for (const s of scopes) {
+    await assertOrgScoped(db, 'academic_programs', s.programId, organizationId, 'Class / Program');
+    await assertOrgScoped(db, 'academic_cohorts', s.cohortId ?? undefined, organizationId, 'Section / Cohort');
+    await assertOrgScoped(db, 'subjects', s.subjectId ?? undefined, organizationId, 'Subject');
+  }
+  await db.run('DELETE FROM user_teaching_scopes WHERE organization_id = $1 AND user_id = $2', [organizationId, userId]);
+  for (const s of scopes) {
+    await db.run(
+      `INSERT INTO user_teaching_scopes (
+         id, organization_id, user_id, program_id, cohort_id, subject_id,
+         can_manage_students, can_mark_attendance, can_post_notes
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        uuidv4(),
+        organizationId,
+        userId,
+        s.programId,
+        s.cohortId || null,
+        s.subjectId || null,
+        s.canManageStudents ? 1 : 0,
+        s.canMarkAttendance ? 1 : 0,
+        s.canPostNotes ? 1 : 0,
+      ],
+    );
+  }
+}
+
+async function fetchTeachingScopesMap(
+  db: ReturnType<typeof getDb>,
+  organizationId: string,
+  userIds: string[],
+): Promise<Map<string, Record<string, unknown>[]>> {
+  const map = new Map<string, Record<string, unknown>[]>();
+  if (userIds.length === 0) return map;
+  const rows = await db.query<Record<string, unknown> & { user_id: string }>(
+    `SELECT uts.*, p.name AS program_name, c.name AS cohort_name, sub.name AS subject_name
+     FROM user_teaching_scopes uts
+     LEFT JOIN academic_programs p ON p.id = uts.program_id
+     LEFT JOIN academic_cohorts c ON c.id = uts.cohort_id
+     LEFT JOIN subjects sub ON sub.id = uts.subject_id
+     WHERE uts.organization_id = $1
+       AND uts.user_id IN (${userIds.map((_u, i) => `$${i + 2}`).join(',')})
+     ORDER BY p.name ASC, c.name ASC, sub.name ASC`,
+    [organizationId, ...userIds],
+  );
+  for (const r of rows) {
+    const list = map.get(r.user_id) || [];
+    list.push(r);
+    map.set(r.user_id, list);
+  }
+  return map;
 }
 
 function assertActorCanTouchUser(actor: AuthUser, targetRole: UserRole): void {
@@ -519,7 +860,12 @@ organizationsRouter.get(
        LIMIT ? OFFSET ?`,
       [...params, paging.limit, paging.offset],
     );
-    res.json(buildPaginatedResponse(rows.map(serializeManagedUser), total, paging));
+    const scopeMap = await fetchTeachingScopesMap(
+      db,
+      req.tenantId!,
+      rows.map((r) => r.id),
+    );
+    res.json(buildPaginatedResponse(rows.map((r) => serializeManagedUser(r, scopeMap.get(r.id) || [])), total, paging));
   }),
 );
 
@@ -537,6 +883,13 @@ organizationsRouter.post(
       permissions: z.array(z.string().max(64)).max(128).optional(),
       branchId: z.string().nullable().optional(),
       phone: z.string().max(40).optional(),
+      employeeId: z.string().optional(),
+      createEmployeeProfile: z.boolean().optional(),
+      department: z.string().max(80).optional(),
+      designation: z.string().max(80).optional(),
+      employeeType: z.enum(['teaching', 'non_teaching']).optional(),
+      geofenceExempt: z.boolean().optional(),
+      teachingScopes: z.array(teachingScopeItemSchema).max(100).optional(),
     });
     const data = schema.parse(req.body);
     const db = getDb();
@@ -574,13 +927,61 @@ organizationsRouter.post(
         data.phone?.trim() || null,
       ],
     );
+
+    if (data.employeeId) {
+      await db.run(
+        'UPDATE employees SET user_id = $1 WHERE id = $2 AND organization_id = $3 AND user_id IS NULL',
+        [id, data.employeeId, req.tenantId],
+      );
+    } else {
+      const matchEmp = await db.queryOne<{ id: string }>(
+        'SELECT id FROM employees WHERE organization_id = $1 AND LOWER(email) = LOWER($2) AND user_id IS NULL LIMIT 1',
+        [req.tenantId, data.email.trim()],
+      );
+      if (matchEmp) {
+        await db.run('UPDATE employees SET user_id = $1 WHERE id = $2', [id, matchEmp.id]);
+      } else if (data.createEmployeeProfile) {
+        const empId = uuidv4();
+        const empCode = await nextSequenceNo(db, 'employees', 'employee_code', req.tenantId!, 'EMP');
+        const parts = data.fullName.trim().split(/\s+/);
+        const firstName = parts[0] || data.fullName.trim();
+        const lastName = parts.slice(1).join(' ') || '-';
+        await db.run(
+          `INSERT INTO employees (
+             id, organization_id, branch_id, user_id, employee_code, first_name, last_name,
+             email, phone, department, designation, employee_type, employment_status,
+             joining_date, geofence_exempt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'active', $13, $14)`,
+          [
+            empId,
+            req.tenantId,
+            data.branchId || null,
+            id,
+            empCode,
+            firstName,
+            lastName,
+            data.email.trim().toLowerCase(),
+            data.phone?.trim() || '0000000000',
+            data.department?.trim() || 'General',
+            data.designation?.trim() || data.role.replace(/_/g, ' '),
+            data.employeeType || 'non_teaching',
+            new Date().toISOString().slice(0, 10),
+            data.geofenceExempt ? 1 : 0,
+          ],
+        );
+      }
+    }
+    if (data.teachingScopes && data.teachingScopes.length > 0) {
+      await replaceUserTeachingScopes(db, req.tenantId!, id, data.teachingScopes);
+    }
     const row = (await db.queryOne<Parameters<typeof serializeManagedUser>[0]>(
       `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
               u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
        FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = $1`,
       [id],
     ))!;
-    res.status(201).json({ item: serializeManagedUser(row) });
+    const scopeMap = await fetchTeachingScopesMap(db, req.tenantId!, [id]);
+    res.status(201).json({ item: serializeManagedUser(row, scopeMap.get(id) || []) });
   }),
 );
 
@@ -597,6 +998,7 @@ organizationsRouter.patch(
       branchId: z.string().nullable().optional(),
       fullName: z.string().min(2).max(160).optional(),
       phone: z.string().max(40).optional(),
+      teachingScopes: z.array(teachingScopeItemSchema).max(100).optional(),
     });
     const data = schema.parse(req.body);
     const db = getDb();
@@ -686,13 +1088,18 @@ organizationsRouter.patch(
         req.tenantId,
       ],
     );
+    const targetUserId = req.params.id as string;
+    if (data.teachingScopes !== undefined) {
+      await replaceUserTeachingScopes(db, req.tenantId!, targetUserId, data.teachingScopes);
+    }
     const row = (await db.queryOne<Parameters<typeof serializeManagedUser>[0]>(
       `SELECT u.id, u.organization_id, u.branch_id, b.name AS branch_name, u.email, u.full_name, u.role,
               u.modules_json, u.permissions_json, u.phone, u.is_active, u.created_at
        FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE u.id = $1`,
-      [req.params.id],
+      [targetUserId],
     ))!;
-    res.json({ item: serializeManagedUser(row) });
+    const scopeMap = await fetchTeachingScopesMap(db, req.tenantId!, [targetUserId]);
+    res.json({ item: serializeManagedUser(row, scopeMap.get(targetUserId) || []) });
   }),
 );
 

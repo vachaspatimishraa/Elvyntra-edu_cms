@@ -1,3 +1,5 @@
+import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
@@ -7,9 +9,17 @@ import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/rbac.js';
 import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { NotFoundError } from '../utils/errors.js';
+import { AppError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, nextSequenceNo, programDisplaySql, unlinkSafe } from '../utils/validation.js';
+import {
+  allowedProgramIds,
+  assertProgramAccess,
+  assertStudentInScope,
+  buildStudentScopeSql,
+  getUserTeachingScopes,
+} from '../utils/teachingScope.js';
+import { assertOrgScoped, nextSequenceNo, nextStudentAdmissionNo, programDisplaySql, unlinkSafe } from '../utils/validation.js';
+import { triggerAdmissionCalendarWhatsapp } from '../utils/whatsapp.js';
 
 export const studentsRouter = Router();
 studentsRouter.use(requireAuth, requireTenant);
@@ -108,6 +118,15 @@ studentsRouter.get(
     const db = getDb();
     const user = req.user!;
     const isAdmin = isAdminRole(user.role);
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, user.id, user.role);
+    if (scopeCtx.isScoped) {
+      if (programId) {
+        assertProgramAccess(scopeCtx, programId, 'students_view', { cohortId: cohortId || null });
+      }
+      const scopeSql = buildStudentScopeSql(scopeCtx, 'students_view', 's');
+      whereSql += scopeSql.sql;
+      params.push(...scopeSql.params);
+    }
     const hasAny = (...perms: string[]) => isAdmin || perms.some((p) => userHasPermission(user, p));
     const canSeeFullProfile = hasAny(
       'students.view',
@@ -186,6 +205,36 @@ studentsRouter.get(
   }),
 );
 
+// Promotion history list (placed before /:id so static route takes precedence)
+studentsRouter.get(
+  '/promotions',
+  requirePermission(...STUDENT_READ_PERMS),
+  asyncHandler(async (req, res) => {
+    const items = await getDb().query(
+      `SELECT sp.*,
+              s.admission_no, s.first_name, s.last_name,
+              fs.name AS from_session_name, ts.name AS to_session_name,
+              fp.name AS from_program_name, tp.name AS to_program_name,
+              fc.name AS from_cohort_name, tc.name AS to_cohort_name,
+              u.full_name AS promoted_by_name
+       FROM student_promotions sp
+       JOIN students s ON s.id = sp.student_id
+       LEFT JOIN academic_sessions fs ON fs.id = sp.from_session_id
+       LEFT JOIN academic_sessions ts ON ts.id = sp.to_session_id
+       LEFT JOIN academic_programs fp ON fp.id = sp.from_program_id
+       LEFT JOIN academic_programs tp ON tp.id = sp.to_program_id
+       LEFT JOIN academic_cohorts fc ON fc.id = sp.from_cohort_id
+       LEFT JOIN academic_cohorts tc ON tc.id = sp.to_cohort_id
+       LEFT JOIN users u ON u.id = sp.promoted_by
+       WHERE sp.organization_id = $1
+       ORDER BY sp.created_at DESC
+       LIMIT 300`,
+      [req.tenantId],
+    );
+    res.json({ items });
+  }),
+);
+
 studentsRouter.get(
   '/:id',
   requirePermission(...STUDENT_DETAIL_PERMS),
@@ -193,6 +242,8 @@ studentsRouter.get(
     const db = getDb();
     const user = req.user!;
     const isAdmin = isAdminRole(user.role);
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, user.id, user.role);
+    await assertStudentInScope(db, scopeCtx, req.tenantId!, req.params.id as string, 'students_view');
     const hasAny = (...perms: string[]) => isAdmin || perms.some((p) => userHasPermission(user, p));
     const canViewProfile = hasAny('students.view', 'students.manage', 'admissions.view', 'admissions.manage');
     const canViewDocs = hasAny('students.view', 'students.manage', 'students.documents.view', 'students.documents.manage', 'students.documents.verify');
@@ -273,12 +324,14 @@ studentsRouter.post(
     const data = studentSchema.parse(req.body);
     const id = uuidv4();
     await withTransaction(async (db) => {
+      const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+      assertProgramAccess(scopeCtx, data.programId, 'students_manage', { cohortId: data.cohortId });
       await assertOrgScoped(db, 'branches', data.branchId, req.tenantId!, 'Branch');
       await assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
       await assertOrgScoped(db, 'academic_programs', data.programId, req.tenantId!, 'Program');
       await assertOrgScoped(db, 'academic_cohorts', data.cohortId, req.tenantId!, 'Cohort');
 
-      const admissionNo = data.admissionNo?.trim() || (await nextSequenceNo(db, 'students', 'admission_no', req.tenantId!, 'ADM'));
+      const admissionNo = data.admissionNo?.trim() || (await nextStudentAdmissionNo(db, req.tenantId!));
       await db.run(
         `INSERT INTO students (
            id, organization_id, branch_id, session_id, program_id, cohort_id,
@@ -324,7 +377,31 @@ studentsRouter.post(
         );
       }
     });
-    res.status(201).json({ item: await getDb().queryOne('SELECT * FROM students WHERE id = $1', [id]) });
+    const createdStudent = await getDb().queryOne<{
+      id: string;
+      first_name: string;
+      last_name: string;
+      admission_no: string;
+      phone: string | null;
+      session_id: string | null;
+    }>('SELECT * FROM students WHERE id = $1', [id]);
+
+    let calendarWhatsapp: unknown = null;
+    if (createdStudent) {
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      calendarWhatsapp = await triggerAdmissionCalendarWhatsapp({
+        organizationId: req.tenantId!,
+        studentId: createdStudent.id,
+        studentName: `${createdStudent.first_name} ${createdStudent.last_name}`.trim(),
+        admissionNo: createdStudent.admission_no,
+        phone: createdStudent.phone,
+        sessionId: createdStudent.session_id,
+        sentBy: req.user!.id,
+        baseUrl,
+      }).catch(() => null);
+    }
+
+    res.status(201).json({ item: createdStudent, calendarWhatsapp });
   }),
 );
 
@@ -357,6 +434,12 @@ studentsRouter.patch(
       [req.params.id, req.tenantId],
     );
     if (!existing) throw new NotFoundError('Student not found');
+
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+    await assertStudentInScope(db, scopeCtx, req.tenantId!, req.params.id as string, 'students_manage');
+    if (data.programId) {
+      assertProgramAccess(scopeCtx, data.programId, 'students_manage', { cohortId: data.cohortId });
+    }
 
     await assertOrgScoped(db, 'branches', data.branchId, req.tenantId!, 'Branch');
     await assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
@@ -471,6 +554,8 @@ studentsRouter.delete(
   asyncHandler(async (req, res) => {
     let docPaths: string[] = [];
     const deleted = await withTransaction(async (db) => {
+      const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+      await assertStudentInScope(db, scopeCtx, req.tenantId!, req.params.id as string, 'students_manage');
       docPaths = (
         await db.query<{ stored_path: string }>(
           "SELECT stored_path FROM documents WHERE entity_type = 'student' AND entity_id = $1 AND organization_id = $2",
@@ -493,5 +578,477 @@ studentsRouter.delete(
       unlinkSafe(p);
     }
     res.json({ deleted: true });
+  }),
+);
+
+// Bulk & Selective Student Session/Class Promotion
+studentsRouter.post(
+  '/promote',
+  requirePermission('students.manage', 'academics.manage'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      studentIds: z.array(z.string().min(1)).max(500).default([]),
+      fromSessionId: z.string().optional().nullable(),
+      toSessionId: z.string().min(1),
+      fromProgramId: z.string().optional().nullable(),
+      toProgramId: z.string().min(1),
+      fromCohortId: z.string().optional().nullable(),
+      toCohortId: z.string().optional().nullable(),
+      unselectedAction: z.enum(['keep', 'retained', 'alumni']).default('keep'),
+      remarks: z.string().max(400).optional().nullable(),
+    });
+    const data = schema.parse(req.body);
+    if (data.studentIds.length === 0 && data.unselectedAction === 'keep') {
+      throw new AppError('Select at least one student to promote', 400, 'NO_STUDENTS_SELECTED');
+    }
+
+    const summary = await withTransaction(async (db) => {
+      await assertOrgScoped(db, 'academic_sessions', data.toSessionId, req.tenantId!, 'Target session');
+      await assertOrgScoped(db, 'academic_programs', data.toProgramId, req.tenantId!, 'Target program');
+      await assertOrgScoped(db, 'academic_cohorts', data.toCohortId ?? undefined, req.tenantId!, 'Target cohort');
+
+      const targetSession = await db.queryOne<{ name: string }>('SELECT name FROM academic_sessions WHERE id = $1', [
+        data.toSessionId,
+      ]);
+
+      let promotedCount = 0;
+      let retainedCount = 0;
+      let alumniCount = 0;
+
+      for (const studentId of data.studentIds) {
+        const stu = await db.queryOne<{
+          id: string;
+          session_id: string | null;
+          program_id: string | null;
+          cohort_id: string | null;
+        }>('SELECT id, session_id, program_id, cohort_id FROM students WHERE id = $1 AND organization_id = $2', [
+          studentId,
+          req.tenantId,
+        ]);
+        if (!stu) throw new NotFoundError(`Student ${studentId} not found in organization`);
+
+        await db.run(
+          `UPDATE students SET
+             session_id = $1,
+             program_id = $2,
+             cohort_id = $3,
+             academic_year = COALESCE($4, academic_year),
+             status = 'active'
+           WHERE id = $5 AND organization_id = $6`,
+          [
+            data.toSessionId,
+            data.toProgramId,
+            data.toCohortId || null,
+            targetSession?.name || null,
+            studentId,
+            req.tenantId,
+          ],
+        );
+
+        await db.run(
+          `INSERT INTO student_promotions (
+             id, organization_id, student_id, from_session_id, to_session_id,
+             from_program_id, to_program_id, from_cohort_id, to_cohort_id, action, remarks, promoted_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'promoted', $10, $11)`,
+          [
+            uuidv4(),
+            req.tenantId,
+            studentId,
+            data.fromSessionId || stu.session_id,
+            data.toSessionId,
+            data.fromProgramId || stu.program_id,
+            data.toProgramId,
+            data.fromCohortId || stu.cohort_id,
+            data.toCohortId || null,
+            data.remarks?.trim() || null,
+            req.user!.id,
+          ],
+        );
+        promotedCount++;
+      }
+
+      if (data.unselectedAction !== 'keep' && data.fromProgramId) {
+        const scopeClauses = ["organization_id = $1", "status = 'active'", "program_id = $2"];
+        const scopeParams: unknown[] = [req.tenantId, data.fromProgramId];
+        if (data.fromSessionId) {
+          scopeParams.push(data.fromSessionId);
+          scopeClauses.push(`session_id = $${scopeParams.length}`);
+        }
+        if (data.fromCohortId) {
+          scopeParams.push(data.fromCohortId);
+          scopeClauses.push(`cohort_id = $${scopeParams.length}`);
+        }
+        const cohortStudents = await db.query<{
+          id: string;
+          session_id: string | null;
+          program_id: string | null;
+          cohort_id: string | null;
+        }>(`SELECT id, session_id, program_id, cohort_id FROM students WHERE ${scopeClauses.join(' AND ')}`, scopeParams);
+
+        const selectedSet = new Set(data.studentIds);
+        const remaining = cohortStudents.filter((s) => !selectedSet.has(s.id));
+
+        for (const rem of remaining) {
+          if (data.unselectedAction === 'alumni') {
+            await db.run(
+              `UPDATE students SET status = 'graduated'
+               WHERE id = $1 AND organization_id = $2`,
+              [rem.id, req.tenantId],
+            );
+            alumniCount++;
+          } else {
+            await db.run(
+              `UPDATE students SET session_id = $1
+               WHERE id = $2 AND organization_id = $3`,
+              [data.toSessionId, rem.id, req.tenantId],
+            );
+            retainedCount++;
+          }
+
+          await db.run(
+            `INSERT INTO student_promotions (
+               id, organization_id, student_id, from_session_id, to_session_id,
+               from_program_id, to_program_id, from_cohort_id, to_cohort_id, action, remarks, promoted_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            [
+              uuidv4(),
+              req.tenantId,
+              rem.id,
+              rem.session_id,
+              data.unselectedAction === 'alumni' ? rem.session_id : data.toSessionId,
+              rem.program_id,
+              rem.program_id,
+              rem.cohort_id,
+              rem.cohort_id,
+              data.unselectedAction,
+              data.remarks?.trim() || null,
+              req.user!.id,
+            ],
+          );
+        }
+      }
+
+      return { promotedCount, retainedCount, alumniCount };
+    });
+
+    res.status(201).json(summary);
+  }),
+);
+
+// Provision or Reset Student App Login Accounts (Single + Bulk)
+studentsRouter.post(
+  '/:id/portal-account',
+  requirePermission('students.manage'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      loginId: z.string().min(2).max(80).optional(),
+      password: z.string().min(6).max(200).optional(),
+    });
+    const data = schema.parse(req.body || {});
+    const db = getDb();
+    const stu = await db.queryOne<{
+      id: string;
+      user_id: string | null;
+      branch_id: string | null;
+      admission_no: string;
+      first_name: string;
+      last_name: string;
+      email: string | null;
+      phone: string | null;
+    }>('SELECT * FROM students WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
+    if (!stu) throw new NotFoundError('Student not found');
+
+    const loginId = (data.loginId?.trim() || stu.admission_no).toLowerCase();
+    const rawPassword = data.password || `Stu@${stu.admission_no.slice(-4).padStart(4, '0')}`;
+    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const fullName = `${stu.first_name} ${stu.last_name}`.trim();
+
+    if (stu.user_id) {
+      await db.run(
+        `UPDATE users SET login_id = $1, password_hash = $2, must_change_password = 1, is_active = 1,
+           token_version = token_version + 1
+         WHERE id = $3 AND organization_id = $4`,
+        [loginId, passwordHash, stu.user_id, req.tenantId],
+      );
+      res.json({
+        updated: true,
+        userId: stu.user_id,
+        studentId: stu.id,
+        loginId,
+        temporaryPassword: rawPassword,
+      });
+      return;
+    }
+
+    const userId = uuidv4();
+    const syntheticEmail =
+      stu.email?.trim() &&
+      !(await db.queryOne('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [stu.email.trim()]))
+        ? stu.email.trim().toLowerCase()
+        : `${loginId.toLowerCase().replace(/[^a-z0-9._-]/g, '-')}@student.elvyntra.local`;
+
+    await withTransaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO users (
+           id, organization_id, branch_id, email, login_id, password_hash, full_name,
+           role, modules_json, permissions_json, phone, is_active, must_change_password
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'student', $8, $9, $10, 1, 1)`,
+        [
+          userId,
+          req.tenantId,
+          stu.branch_id || null,
+          syntheticEmail,
+          loginId,
+          passwordHash,
+          fullName,
+          JSON.stringify(['student_portal']),
+          JSON.stringify(['student_portal.access']),
+          stu.phone || null,
+        ],
+      );
+      await tx.run('UPDATE students SET user_id = $1 WHERE id = $2 AND organization_id = $3', [
+        userId,
+        stu.id,
+        req.tenantId,
+      ]);
+    });
+
+    res.status(201).json({
+      created: true,
+      userId,
+      studentId: stu.id,
+      loginId,
+      email: syntheticEmail,
+      temporaryPassword: rawPassword,
+    });
+  }),
+);
+
+studentsRouter.post(
+  '/bulk-portal-accounts',
+  requirePermission('students.manage'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      programId: z.string().optional(),
+      cohortId: z.string().optional(),
+      studentIds: z.array(z.string().min(1)).max(500).optional(),
+      commonPassword: z.string().min(6).max(200).optional(),
+      defaultPassword: z.string().min(6).max(200).optional(),
+      resetExisting: z.boolean().default(true),
+    });
+    const data = schema.parse(req.body || {});
+    const db = getDb();
+
+    const clauses = ["organization_id = $1", "status = 'active'"];
+    if (!data.resetExisting) {
+      clauses.push('user_id IS NULL');
+    }
+    const params: unknown[] = [req.tenantId];
+    if (data.programId) {
+      params.push(data.programId);
+      clauses.push(`program_id = $${params.length}`);
+    }
+    if (data.cohortId) {
+      params.push(data.cohortId);
+      clauses.push(`cohort_id = $${params.length}`);
+    }
+    if (data.studentIds && data.studentIds.length > 0) {
+      clauses.push(`id IN (${data.studentIds.map((_s, idx) => `$${params.length + idx + 1}`).join(',')})`);
+      params.push(...data.studentIds);
+    }
+
+    const candidates = await db.query<{
+      id: string;
+      user_id: string | null;
+      branch_id: string | null;
+      admission_no: string;
+      first_name: string;
+      last_name: string;
+      email: string | null;
+      phone: string | null;
+    }>(
+      `SELECT id, user_id, branch_id, admission_no, first_name, last_name, email, phone
+       FROM students WHERE ${clauses.join(' AND ')}
+       ORDER BY admission_no ASC LIMIT 300`,
+      params,
+    );
+
+    const commonPassword =
+      data.commonPassword?.trim() ||
+      data.defaultPassword?.trim() ||
+      `Class@${crypto.randomInt(1000, 9999)}`;
+    const passwordHash = await bcrypt.hash(commonPassword, 10);
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    const credentials: Array<{ studentId: string; studentName: string; loginId: string; password: string }> = [];
+
+    await withTransaction(async (tx) => {
+      for (const stu of candidates) {
+        const loginId = stu.admission_no.toLowerCase();
+        const studentName = `${stu.first_name} ${stu.last_name}`.trim();
+
+        if (stu.user_id) {
+          await tx.run(
+            `UPDATE users
+             SET login_id = $1, password_hash = $2, must_change_password = 1, is_active = 1,
+                 token_version = token_version + 1
+             WHERE id = $3 AND organization_id = $4`,
+            [loginId, passwordHash, stu.user_id, req.tenantId],
+          );
+          updatedCount++;
+        } else {
+          const userId = uuidv4();
+          const existingEmail = stu.email?.trim()
+            ? await tx.queryOne('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [stu.email.trim()])
+            : null;
+          const syntheticEmail =
+            stu.email?.trim() && !existingEmail
+              ? stu.email.trim().toLowerCase()
+              : `${loginId.replace(/[^a-z0-9._-]/g, '-')}-${userId.slice(0, 4)}@student.elvyntra.local`;
+
+          await tx.run(
+            `INSERT INTO users (
+               id, organization_id, branch_id, email, login_id, password_hash, full_name,
+               role, modules_json, permissions_json, phone, is_active, must_change_password
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'student', $8, $9, $10, 1, 1)`,
+            [
+              userId,
+              req.tenantId,
+              stu.branch_id || null,
+              syntheticEmail,
+              loginId,
+              passwordHash,
+              studentName,
+              JSON.stringify(['student_portal']),
+              JSON.stringify(['student_portal.access']),
+              stu.phone || null,
+            ],
+          );
+          await tx.run('UPDATE students SET user_id = $1 WHERE id = $2', [userId, stu.id]);
+          createdCount++;
+        }
+
+        credentials.push({
+          studentId: stu.id,
+          studentName,
+          loginId,
+          password: commonPassword,
+        });
+      }
+    });
+
+    res.status(201).json({
+      createdCount,
+      updatedCount,
+      commonPassword,
+      credentials,
+    });
+  }),
+);
+
+// Bulk CSV Student Import
+studentsRouter.post(
+  '/import-csv',
+  requirePermission('students.manage'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      csvText: z.string().min(5).max(500000),
+      branchId: z.string().optional().nullable(),
+      sessionId: z.string().optional().nullable(),
+      programId: z.string().optional().nullable(),
+      cohortId: z.string().optional().nullable(),
+    });
+    const data = schema.parse(req.body);
+    const lines = data.csvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      throw new AppError('CSV must contain a header row and at least one student row', 400, 'EMPTY_CSV');
+    }
+
+    const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+    const idx = (names: string[]) => headers.findIndex((h) => names.includes(h));
+    const firstIdx = idx(['first_name', 'firstname', 'name']);
+    const lastIdx = idx(['last_name', 'lastname']);
+    const admIdx = idx(['admission_no', 'admissionno']);
+    const rollIdx = idx(['roll_no', 'rollno']);
+    const phoneIdx = idx(['phone', 'mobile']);
+    const emailIdx = idx(['email']);
+    const gNameIdx = idx(['guardian_name', 'parent_name']);
+    const gPhoneIdx = idx(['guardian_phone', 'parent_phone']);
+
+    if (firstIdx === -1) {
+      throw new AppError('CSV header must include first_name (or name)', 400, 'INVALID_CSV_HEADERS');
+    }
+
+    let importedCount = 0;
+    const errors: string[] = [];
+
+    await withTransaction(async (db) => {
+      await assertOrgScoped(db, 'branches', data.branchId ?? undefined, req.tenantId!, 'Branch');
+      await assertOrgScoped(db, 'academic_sessions', data.sessionId ?? undefined, req.tenantId!, 'Academic session');
+      await assertOrgScoped(db, 'academic_programs', data.programId ?? undefined, req.tenantId!, 'Program');
+      await assertOrgScoped(db, 'academic_cohorts', data.cohortId ?? undefined, req.tenantId!, 'Cohort');
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(',').map((c) => c.trim());
+        const rawFirst = cols[firstIdx];
+        if (!rawFirst) {
+          errors.push(`Row ${i + 1}: missing name`);
+          continue;
+        }
+        const parts = rawFirst.split(/\s+/);
+        const firstName = lastIdx === -1 && parts.length > 1 ? parts[0] : rawFirst;
+        const lastName =
+          lastIdx !== -1 && cols[lastIdx]
+            ? cols[lastIdx]
+            : parts.length > 1
+              ? parts.slice(1).join(' ')
+              : '-';
+
+        const stuId = uuidv4();
+        const admissionNo =
+          admIdx !== -1 && cols[admIdx]
+            ? cols[admIdx]
+            : await nextStudentAdmissionNo(db, req.tenantId!);
+
+        await db.run(
+          `INSERT INTO students (
+             id, organization_id, branch_id, session_id, program_id, cohort_id,
+             admission_no, roll_no, first_name, last_name, email, phone, admission_date, status
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'active')`,
+          [
+            stuId,
+            req.tenantId,
+            data.branchId || null,
+            data.sessionId || null,
+            data.programId || null,
+            data.cohortId || null,
+            admissionNo,
+            rollIdx !== -1 ? cols[rollIdx] || null : null,
+            firstName,
+            lastName,
+            emailIdx !== -1 ? cols[emailIdx] || null : null,
+            phoneIdx !== -1 ? cols[phoneIdx] || null : null,
+            new Date().toISOString().slice(0, 10),
+          ],
+        );
+
+        const gName = gNameIdx !== -1 ? cols[gNameIdx] : '';
+        const gPhone = gPhoneIdx !== -1 ? cols[gPhoneIdx] : '';
+        if (gName && gPhone) {
+          await db.run(
+            `INSERT INTO student_guardians (id, organization_id, student_id, full_name, relation, phone, is_primary)
+             VALUES ($1, $2, $3, $4, 'Guardian', $5, 1)`,
+            [uuidv4(), req.tenantId, stuId, gName, gPhone],
+          );
+        }
+        importedCount++;
+      }
+    });
+
+    res.status(201).json({ importedCount, skippedCount: errors.length, errors });
   }),
 );

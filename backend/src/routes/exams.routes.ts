@@ -9,6 +9,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { formatDualBranding, type OrganizationRow } from '../utils/branding.js';
 import { AppError, ConflictError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
+import { allowedCohortIds, allowedProgramIds, assertProgramAccess, getUserTeachingScopes } from '../utils/teachingScope.js';
 import { assertOrgScoped, nextSequenceNo, programDisplaySql } from '../utils/validation.js';
 
 export const examsRouter = Router();
@@ -91,9 +92,29 @@ examsRouter.get(
       sql += ' AND e.academic_year = ?';
       params.push(academicYear);
     }
+    const db = getDb();
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+    if (scopeCtx.isScoped) {
+      const scopedProgramIds = allowedProgramIds(scopeCtx, 'exams');
+      if (scopedProgramIds.length === 0) {
+        res.json({ items: [] });
+        return;
+      }
+      sql += ` AND e.program_id IN (${scopedProgramIds.map(() => '?').join(', ')})`;
+      params.push(...scopedProgramIds);
+      const scopedCohortIds = allowedCohortIds(scopeCtx, programId || null);
+      if (scopedCohortIds !== null) {
+        if (scopedCohortIds.length === 0) {
+          res.json({ items: [] });
+          return;
+        }
+        sql += ` AND (e.cohort_id IS NULL OR e.cohort_id IN (${scopedCohortIds.map(() => '?').join(', ')}))`;
+        params.push(...scopedCohortIds);
+      }
+    }
     sql += ' ORDER BY COALESCE(e.start_date, e.created_at) DESC, e.created_at DESC';
 
-    res.json({ items: await getDb().query(sql, params) });
+    res.json({ items: await db.query(sql, params) });
   }),
 );
 
@@ -108,6 +129,8 @@ examsRouter.post(
     }
 
     const db = getDb();
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+    assertProgramAccess(scopeCtx, data.programId, 'exams', { cohortId: data.cohortId || null });
     await assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
     await assertOrgScoped(db, 'academic_programs', data.programId, req.tenantId!, 'Program/Class');
     await assertOrgScoped(db, 'academic_cohorts', data.cohortId || undefined, req.tenantId!, 'Section/Semester');
@@ -156,11 +179,16 @@ examsRouter.patch(
   asyncHandler(async (req, res) => {
     const data = createExamSchema.partial().parse(req.body);
     const db = getDb();
-    const existing = await db.queryOne<Record<string, unknown>>(
+    const existing = await db.queryOne<{ program_id: string; cohort_id: string | null } & Record<string, unknown>>(
       'SELECT * FROM exams WHERE id = $1 AND organization_id = $2',
       [req.params.id, req.tenantId],
     );
     if (!existing) throw new NotFoundError('Exam not found');
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+    assertProgramAccess(scopeCtx, existing.program_id, 'exams', { cohortId: existing.cohort_id });
+    if (data.programId) {
+      assertProgramAccess(scopeCtx, data.programId, 'exams', { cohortId: data.cohortId ?? existing.cohort_id });
+    }
 
     await assertOrgScoped(db, 'academic_sessions', data.sessionId, req.tenantId!, 'Academic session');
     await assertOrgScoped(db, 'academic_programs', data.programId, req.tenantId!, 'Program/Class');
@@ -217,11 +245,18 @@ examsRouter.delete(
   '/:id',
   requirePermission('exams.manage'),
   asyncHandler(async (req, res) => {
-    const info = await getDb().run('DELETE FROM exams WHERE id = $1 AND organization_id = $2', [
+    const db = getDb();
+    const existing = await db.queryOne<{ id: string; program_id: string; cohort_id: string | null }>(
+      'SELECT id, program_id, cohort_id FROM exams WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Exam not found');
+    const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+    assertProgramAccess(scopeCtx, existing.program_id, 'exams', { cohortId: existing.cohort_id });
+    await db.run('DELETE FROM exams WHERE id = $1 AND organization_id = $2', [
       req.params.id,
       req.tenantId,
     ]);
-    if (info.rowCount === 0) throw new NotFoundError('Exam not found');
     res.json({ deleted: true });
   }),
 );
@@ -490,6 +525,8 @@ examsRouter.post(
         academic_year: string | null;
       }>('SELECT * FROM exams WHERE id = $1 AND organization_id = $2', [req.params.id, req.tenantId]);
       if (!exam) throw new NotFoundError('Exam not found');
+      const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+      assertProgramAccess(scopeCtx, exam.program_id, 'exams', { cohortId: exam.cohort_id });
 
       await assertOrgScoped(db, 'students', data.studentId, req.tenantId!, 'Student');
       await assertOrgScoped(db, 'academic_cohorts', data.cohortId, req.tenantId!, 'Section/Semester');
@@ -509,6 +546,16 @@ examsRouter.post(
         if (effectiveCohort) {
           where.push('cohort_id = ?');
           params.push(effectiveCohort);
+        } else if (scopeCtx.isScoped) {
+          const scopedCohortIds = allowedCohortIds(scopeCtx, exam.program_id);
+          if (scopedCohortIds !== null) {
+            if (scopedCohortIds.length === 0) {
+              where.push('1 = 0');
+            } else {
+              where.push(`cohort_id IN (${scopedCohortIds.map(() => '?').join(', ')})`);
+              params.push(...scopedCohortIds);
+            }
+          }
         }
         const effectiveYear = data.academicYear?.trim();
         if (effectiveYear) {
@@ -668,5 +715,197 @@ examsRouter.delete(
     ]);
     if (info.rowCount === 0) throw new NotFoundError('Admit card not found');
     res.json({ deleted: true });
+  }),
+);
+
+// Exam Marks Entry & Bulk CSV Import
+examsRouter.get(
+  '/:id/marks',
+  requirePermission(...EXAM_READ_PERMS),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const examRow = await db.queryOne('SELECT id FROM exams WHERE id = $1 AND organization_id = $2', [
+      req.params.id,
+      req.tenantId,
+    ]);
+    if (!examRow) throw new NotFoundError('Exam not found');
+    const items = await db.query(
+      `SELECT em.*, s.first_name, s.last_name, s.admission_no, s.roll_no, sub.name AS subject_name
+       FROM exam_marks em
+       JOIN students s ON s.id = em.student_id
+       JOIN subjects sub ON sub.id = em.subject_id
+       WHERE em.organization_id = $1 AND em.exam_id = $2
+       ORDER BY COALESCE(s.roll_no, s.admission_no) ASC, sub.name ASC`,
+      [req.tenantId, req.params.id],
+    );
+    res.json({ items });
+  }),
+);
+
+examsRouter.post(
+  '/:id/marks',
+  requirePermission('exams.manage', 'academics.manage'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      entries: z
+        .array(
+          z.object({
+            studentId: z.string().min(1),
+            subjectId: z.string().min(1),
+            marksObtained: z.number().min(0).max(10000).nullable().optional(),
+            maxMarks: z.number().positive().max(10000).default(100),
+            passingMarks: z.number().min(0).max(10000).default(33),
+            isAbsent: z.boolean().default(false),
+            grade: z.string().max(16).optional().nullable(),
+            remarks: z.string().max(300).optional().nullable(),
+          }),
+        )
+        .min(1)
+        .max(1000),
+    });
+    const { entries } = schema.parse(req.body);
+    const saved = await withTransaction(async (db) => {
+      const examRow = await db.queryOne<{ id: string; program_id: string; cohort_id: string | null }>(
+        'SELECT id, program_id, cohort_id FROM exams WHERE id = $1 AND organization_id = $2',
+        [req.params.id, req.tenantId],
+      );
+      if (!examRow) throw new NotFoundError('Exam not found');
+      const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
+      assertProgramAccess(scopeCtx, examRow.program_id, 'exams', { cohortId: examRow.cohort_id });
+      for (const e of entries) {
+        await assertOrgScoped(db, 'students', e.studentId, req.tenantId!, 'Student');
+        await assertOrgScoped(db, 'subjects', e.subjectId, req.tenantId!, 'Subject');
+        await db.run(
+          `INSERT INTO exam_marks (
+             id, organization_id, exam_id, subject_id, student_id, marks_obtained,
+             max_marks, passing_marks, is_absent, grade, remarks, entered_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           ON CONFLICT (organization_id, exam_id, subject_id, student_id)
+           DO UPDATE SET
+             marks_obtained = EXCLUDED.marks_obtained,
+             max_marks = EXCLUDED.max_marks,
+             passing_marks = EXCLUDED.passing_marks,
+             is_absent = EXCLUDED.is_absent,
+             grade = EXCLUDED.grade,
+             remarks = EXCLUDED.remarks,
+             entered_by = EXCLUDED.entered_by,
+             updated_at = TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+          [
+            uuidv4(),
+            req.tenantId,
+            req.params.id,
+            e.subjectId,
+            e.studentId,
+            e.isAbsent ? null : (e.marksObtained ?? 0),
+            e.maxMarks,
+            e.passingMarks,
+            e.isAbsent ? 1 : 0,
+            e.grade?.trim() || null,
+            e.remarks?.trim() || null,
+            req.user!.id,
+          ],
+        );
+      }
+      return entries.length;
+    });
+    res.status(201).json({ savedCount: saved });
+  }),
+);
+
+examsRouter.post(
+  '/:id/marks/import-csv',
+  requirePermission('exams.manage', 'academics.manage'),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      csvText: z.string().min(5).max(500000),
+      defaultMaxMarks: z.number().positive().max(10000).default(100),
+      defaultPassingMarks: z.number().min(0).max(10000).default(33),
+    });
+    const data = schema.parse(req.body);
+    const lines = data.csvText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      throw new AppError('CSV must contain a header row and at least one data row', 400, 'EMPTY_CSV');
+    }
+
+    const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+    const admIdx = headers.findIndex((h) => ['admission_no', 'admissionno', 'roll_no', 'rollno'].includes(h));
+    const subIdx = headers.findIndex((h) => ['subject_code', 'subject_name', 'subject'].includes(h));
+    const marksIdx = headers.findIndex((h) => ['marks', 'marks_obtained', 'score'].includes(h));
+    const absentIdx = headers.findIndex((h) => ['is_absent', 'absent'].includes(h));
+    if (admIdx === -1 || subIdx === -1 || marksIdx === -1) {
+      throw new AppError(
+        'CSV headers must include admission_no (or roll_no), subject (or subject_code), and marks',
+        400,
+        'INVALID_CSV_HEADERS',
+      );
+    }
+
+    const db = getDb();
+    const examRow = await db.queryOne('SELECT id FROM exams WHERE id = $1 AND organization_id = $2', [
+      req.params.id,
+      req.tenantId,
+    ]);
+    if (!examRow) throw new NotFoundError('Exam not found');
+    let importedCount = 0;
+    const errors: string[] = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split(',').map((c) => c.trim());
+      const stuKey = cols[admIdx];
+      const subKey = cols[subIdx];
+      const rawMarks = cols[marksIdx];
+      if (!stuKey || !subKey) {
+        errors.push(`Row ${i + 1}: missing student or subject`);
+        continue;
+      }
+      const stu = await db.queryOne<{ id: string }>(
+        'SELECT id FROM students WHERE organization_id = $1 AND (LOWER(admission_no) = LOWER($2) OR LOWER(roll_no) = LOWER($2)) LIMIT 1',
+        [req.tenantId, stuKey],
+      );
+      const sub = await db.queryOne<{ id: string }>(
+        'SELECT id FROM subjects WHERE organization_id = $1 AND (LOWER(code) = LOWER($2) OR LOWER(name) = LOWER($2)) LIMIT 1',
+        [req.tenantId, subKey],
+      );
+      if (!stu || !sub) {
+        errors.push(`Row ${i + 1}: student (${stuKey}) or subject (${subKey}) not found`);
+        continue;
+      }
+      const isAbsent =
+        (absentIdx !== -1 && ['1', 'true', 'yes', 'absent', 'a'].includes((cols[absentIdx] || '').toLowerCase())) ||
+        rawMarks?.toUpperCase() === 'AB';
+      const numMarks = isAbsent ? null : Number(rawMarks);
+      if (!isAbsent && !Number.isFinite(numMarks)) {
+        errors.push(`Row ${i + 1}: invalid marks "${rawMarks}"`);
+        continue;
+      }
+
+      await db.run(
+        `INSERT INTO exam_marks (
+           id, organization_id, exam_id, subject_id, student_id, marks_obtained,
+           max_marks, passing_marks, is_absent, entered_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (organization_id, exam_id, subject_id, student_id)
+         DO UPDATE SET marks_obtained = EXCLUDED.marks_obtained, is_absent = EXCLUDED.is_absent,
+           updated_at = TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+        [
+          uuidv4(),
+          req.tenantId,
+          req.params.id,
+          sub.id,
+          stu.id,
+          numMarks,
+          data.defaultMaxMarks,
+          data.defaultPassingMarks,
+          isAbsent ? 1 : 0,
+          req.user!.id,
+        ],
+      );
+      importedCount++;
+    }
+
+    res.status(201).json({ importedCount, skippedCount: errors.length, errors });
   }),
 );

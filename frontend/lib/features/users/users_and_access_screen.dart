@@ -30,6 +30,9 @@ class _UsersAndAccessBody extends ConsumerStatefulWidget {
 class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
   bool _loading = true;
   List<Map<String, dynamic>> _users = [];
+  List<Map<String, dynamic>> _programs = [];
+  List<Map<String, dynamic>> _cohorts = [];
+  List<Map<String, dynamic>> _subjects = [];
   int _page = 1;
   int _total = 0;
   int _totalPages = 1;
@@ -82,10 +85,20 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
         if (_roleFilter != null) 'role': _roleFilter,
         if (_statusFilter != null) 'status': _statusFilter,
       };
-      final res = await ref.read(apiClientProvider).get('/organizations/users', query: query);
+      final api = ref.read(apiClientProvider);
+      final results = await Future.wait([
+        api.get('/organizations/users', query: query),
+        api.get('/academics/programs').catchError((_) => <String, dynamic>{'items': const []}),
+        api.get('/academics/cohorts').catchError((_) => <String, dynamic>{'items': const []}),
+        api.get('/academics/subjects').catchError((_) => <String, dynamic>{'items': const []}),
+      ]);
+      final res = results[0];
       if (mounted) {
         setState(() {
           _users = ((res['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+          _programs = ((results[1]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+          _cohorts = ((results[2]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+          _subjects = ((results[3]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
           _total = (res['total'] as int?) ?? _users.length;
           _totalPages = (res['totalPages'] as int?) ?? 1;
           _loading = false;
@@ -262,8 +275,39 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
     final Set<String> selectedPermissions = templateSource != null
         ? ((templateSource['permissions'] as List?) ?? []).map((e) => e.toString()).toSet()
         : {...initialPreset.permissions};
+    final List<Map<String, dynamic>> draftScopes = [];
+    for (final s in ((templateSource?['teaching_scopes'] as List?) ?? []).whereType<Map<String, dynamic>>()) {
+      final pId = s['program_id']?.toString() ?? '';
+      final cId = s['cohort_id']?.toString();
+      final subId = s['subject_id']?.toString();
+      final existingGroup = draftScopes.where((g) => g['programId'] == pId && g['cohortId'] == cId).firstOrNull;
+      if (existingGroup != null) {
+        if (subId != null && subId.isNotEmpty) {
+          (existingGroup['subjectIds'] as Set<String>).add(subId);
+        }
+        if (s['can_manage_students'] == 1 || s['can_manage_students'] == true) {
+          existingGroup['canManageStudents'] = true;
+        }
+        if (s['can_mark_attendance'] == 1 || s['can_mark_attendance'] == true) {
+          existingGroup['canMarkAttendance'] = true;
+        }
+        if (s['can_post_notes'] == 1 || s['can_post_notes'] == true) {
+          existingGroup['canPostNotes'] = true;
+        }
+      } else {
+        draftScopes.add(<String, dynamic>{
+          'programId': pId,
+          'cohortId': cId,
+          'subjectIds': subId != null && subId.isNotEmpty ? <String>{subId} : <String>{},
+          'canManageStudents': s['can_manage_students'] == 1 || s['can_manage_students'] == true,
+          'canMarkAttendance': s['can_mark_attendance'] == 1 || s['can_mark_attendance'] == true,
+          'canPostNotes': s['can_post_notes'] == 1 || s['can_post_notes'] == true,
+        });
+      }
+    }
 
     bool obscurePass = true;
+    bool createEmployeeProfile = !isEdit;
     bool submitting = false;
     String? inlineError;
 
@@ -276,6 +320,18 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
       selectedPermissions
         ..clear()
         ..addAll(preset.permissions);
+      if ((roleId == 'class_teacher' || roleId == 'subject_teacher') &&
+          draftScopes.isEmpty &&
+          _programs.isNotEmpty) {
+        draftScopes.add({
+          'programId': _programs.first['id']?.toString() ?? '',
+          'cohortId': null,
+          'subjectIds': <String>{},
+          'canManageStudents': roleId == 'class_teacher',
+          'canMarkAttendance': true,
+          'canPostNotes': true,
+        });
+      }
     }
 
     await showDialog<void>(
@@ -318,27 +374,62 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
               submitting = true;
               inlineError = null;
             });
+            final apiRole = (selectedRole == 'class_teacher' || selectedRole == 'subject_teacher')
+                ? 'staff'
+                : selectedRole;
+            final List<Map<String, dynamic>> teachingScopesPayload = [];
+            if (!isFullAdmin) {
+              for (final s in draftScopes) {
+                final pId = s['programId']?.toString() ?? '';
+                if (pId.isEmpty) continue;
+                final cId = s['cohortId']?.toString();
+                final subIds = (s['subjectIds'] as Set<String>?) ?? const <String>{};
+                if (subIds.isEmpty) {
+                  teachingScopesPayload.add({
+                    'programId': pId,
+                    if (cId != null && cId.isNotEmpty) 'cohortId': cId,
+                    'canManageStudents': s['canManageStudents'] == true,
+                    'canMarkAttendance': s['canMarkAttendance'] == true,
+                    'canPostNotes': s['canPostNotes'] == true,
+                  });
+                } else {
+                  for (final subId in subIds) {
+                    teachingScopesPayload.add({
+                      'programId': pId,
+                      if (cId != null && cId.isNotEmpty) 'cohortId': cId,
+                      'subjectId': subId,
+                      'canManageStudents': s['canManageStudents'] == true,
+                      'canMarkAttendance': s['canMarkAttendance'] == true,
+                      'canPostNotes': s['canPostNotes'] == true,
+                    });
+                  }
+                }
+              }
+            }
             try {
               final api = ref.read(apiClientProvider);
               if (isEdit) {
                 await api.patch('/organizations/users/${existing['id']}', data: {
                   'fullName': fullName,
-                  'role': selectedRole,
+                  'role': apiRole,
                   'branchId': selectedBranchId,
                   'modules': selectedModules.toList(),
                   'permissions': selectedPermissions.toList(),
                   'phone': phoneCtrl.text.trim(),
+                  'teachingScopes': teachingScopesPayload,
                 });
               } else {
                 await api.post('/organizations/users', data: {
                   'fullName': fullName,
                   'email': email,
                   'password': passwordCtrl.text,
-                  'role': selectedRole,
+                  'role': apiRole,
                   'branchId': ?selectedBranchId,
                   'modules': selectedModules.toList(),
                   'permissions': selectedPermissions.toList(),
                   if (phoneCtrl.text.trim().isNotEmpty) 'phone': phoneCtrl.text.trim(),
+                  'createEmployeeProfile': createEmployeeProfile,
+                  'teachingScopes': teachingScopesPayload,
                 });
               }
               if (ctx.mounted) Navigator.pop(ctx);
@@ -452,6 +543,14 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                               ),
                           ],
                         ),
+                        if (!isEdit)
+                          CheckboxListTile(
+                            value: createEmployeeProfile,
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: const Text('Also create linked Employee profile (enables GPS Check-In & Personal Dashboard)'),
+                            onChanged: submitting ? null : (v) => setS(() => createEmployeeProfile = v ?? false),
+                          ),
                         const SizedBox(height: 14),
                         DropdownButtonFormField<String>(
                           initialValue: availablePresets.any((p) => p.roleId == selectedRole)
@@ -705,6 +804,191 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                               ),
                             );
                           }),
+                        ],
+                        if (!isFullAdmin) ...[
+                          const SizedBox(height: 18),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Class & Subject Permissions (Scope)',
+                                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                                    ),
+                                    Text(
+                                      'Leave empty for org-wide access, or restrict this teacher to specific classes, sections & subjects.',
+                                      style: Theme.of(ctx).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: submitting || _programs.isEmpty
+                                    ? null
+                                    : () => setS(() {
+                                      draftScopes.add({
+                                        'programId': _programs.first['id']?.toString() ?? '',
+                                        'cohortId': null,
+                                        'subjectIds': <String>{},
+                                        'canManageStudents': selectedRole == 'class_teacher',
+                                        'canMarkAttendance': true,
+                                        'canPostNotes': true,
+                                      });
+                                        }),
+                                icon: const Icon(Icons.add, size: 18),
+                                label: const Text('Add Class Scope'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (draftScopes.isEmpty)
+                            Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Text(
+                                  _programs.isEmpty
+                                      ? 'No classes/programs created yet. Add classes in Academics first to scope teachers.'
+                                      : 'Unrestricted (all classes). Click "Add Class Scope" to restrict to Class 12, Class 9 English, etc.',
+                                  style: Theme.of(ctx).textTheme.bodySmall,
+                                ),
+                              ),
+                            )
+                          else
+                            ...draftScopes.asMap().entries.map((entry) {
+                              final idx = entry.key;
+                              final scope = entry.value;
+                              final progId = scope['programId']?.toString() ?? '';
+                              final progCohorts = _cohorts.where((c) => c['program_id']?.toString() == progId).toList();
+                              final progSubjects = _subjects.where((s) =>
+                                  s['program_id']?.toString() == progId &&
+                                  (scope['cohortId'] == null ||
+                                      s['cohort_id'] == null ||
+                                      s['cohort_id']?.toString() == scope['cohortId']?.toString())).toList();
+                              final selectedSubIds = (scope['subjectIds'] as Set<String>?) ?? <String>{};
+                              scope['subjectIds'] = selectedSubIds;
+                              return Card(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: DropdownButtonFormField<String>(
+                                              initialValue: _programs.any((p) => p['id']?.toString() == progId) ? progId : null,
+                                              decoration: const InputDecoration(labelText: 'Class / Program *', isDense: true),
+                                              items: _programs
+                                                  .map((p) => DropdownMenuItem(
+                                                        value: p['id']?.toString() ?? '',
+                                                        child: Text(p['display_name']?.toString() ?? p['name']?.toString() ?? ''),
+                                                      ))
+                                                  .toList(),
+                                              onChanged: submitting
+                                                  ? null
+                                                  : (val) => setS(() {
+                                                        scope['programId'] = val ?? '';
+                                                        scope['cohortId'] = null;
+                                                        selectedSubIds.clear();
+                                                      }),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: DropdownButtonFormField<String?>(
+                                              initialValue: progCohorts.any((c) => c['id']?.toString() == scope['cohortId'])
+                                                  ? scope['cohortId']?.toString()
+                                                  : null,
+                                              decoration: const InputDecoration(labelText: 'Section (Optional)', isDense: true),
+                                              items: [
+                                                const DropdownMenuItem<String?>(value: null, child: Text('All Sections')),
+                                                ...progCohorts.map((c) => DropdownMenuItem<String?>(
+                                                      value: c['id']?.toString(),
+                                                      child: Text(c['name']?.toString() ?? ''),
+                                                    )),
+                                              ],
+                                              onChanged: submitting
+                                                  ? null
+                                                  : (val) => setS(() {
+                                                        scope['cohortId'] = val;
+                                                      }),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Remove scope',
+                                            onPressed: submitting ? null : () => setS(() => draftScopes.removeAt(idx)),
+                                            icon: const Icon(Icons.delete_outline, size: 20),
+                                          ),
+                                        ],
+                                      ),
+                                      if (progSubjects.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        Text('Allowed Subjects (All or pick specific subjects):',
+                                            style: Theme.of(ctx).textTheme.labelSmall),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: [
+                                            FilterChip(
+                                              label: const Text('All Subjects', style: TextStyle(fontSize: 12)),
+                                              selected: selectedSubIds.isEmpty,
+                                              onSelected: submitting
+                                                  ? null
+                                                  : (v) => setS(() {
+                                                        if (v) selectedSubIds.clear();
+                                                      }),
+                                            ),
+                                            ...progSubjects.map((sub) {
+                                              final sid = sub['id']?.toString() ?? '';
+                                              final isSel = selectedSubIds.contains(sid);
+                                              return FilterChip(
+                                                label: Text(sub['name']?.toString() ?? '', style: const TextStyle(fontSize: 12)),
+                                                selected: isSel,
+                                                onSelected: submitting
+                                                    ? null
+                                                    : (v) => setS(() {
+                                                          if (v) {
+                                                            selectedSubIds.add(sid);
+                                                          } else {
+                                                            selectedSubIds.remove(sid);
+                                                          }
+                                                        }),
+                                              );
+                                            }),
+                                          ],
+                                        ),
+                                      ],
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          FilterChip(
+                                            label: const Text('Manage Students', style: TextStyle(fontSize: 12)),
+                                            selected: scope['canManageStudents'] == true,
+                                            onSelected: submitting ? null : (v) => setS(() => scope['canManageStudents'] = v),
+                                          ),
+                                          FilterChip(
+                                            label: const Text('Mark Attendance', style: TextStyle(fontSize: 12)),
+                                            selected: scope['canMarkAttendance'] == true,
+                                            onSelected: submitting ? null : (v) => setS(() => scope['canMarkAttendance'] = v),
+                                          ),
+                                          FilterChip(
+                                            label: const Text('Post Notes / PDFs', style: TextStyle(fontSize: 12)),
+                                            selected: scope['canPostNotes'] == true,
+                                            onSelected: submitting ? null : (v) => setS(() => scope['canPostNotes'] = v),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }),
                         ],
                         if (inlineError != null) ...[
                           const SizedBox(height: 10),
@@ -965,6 +1249,7 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
     final isOrgAdminTarget = '${u['role']}' == 'org_admin';
     final canTouchTarget = !isSuperTarget && (actorIsAdmin || !isOrgAdminTarget);
     final branchName = u['branch_name']?.toString();
+    final teachingScopes = ((u['teaching_scopes'] as List?) ?? []).whereType<Map<String, dynamic>>().toList();
 
     return Card(
       child: Padding(
@@ -1023,6 +1308,17 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
               children: [
                 StatusBadge('${u['role']}'),
                 StatusBadge(isActive ? 'active' : 'suspended'),
+                ...teachingScopes.map((sc) {
+                  final prog = sc['program_name']?.toString() ?? 'Class';
+                  final sec = sc['cohort_name']?.toString();
+                  final sub = sc['subject_name']?.toString();
+                  final parts = [prog, if (sec != null && sec.isNotEmpty) sec, if (sub != null && sub.isNotEmpty) sub];
+                  return Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.class_outlined, size: 14),
+                    label: Text(parts.join(' • '), style: const TextStyle(fontSize: 11.5)),
+                  );
+                }),
                 ...EduModule.values.where((m) => modules.contains(m.id)).map((mod) {
                   final modPerms = EduPermissions.permissionsFor(mod);
                   final count = modPerms.where((p) => perms.contains(p.id)).length;

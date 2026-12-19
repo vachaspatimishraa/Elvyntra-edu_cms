@@ -11,14 +11,79 @@ import type { UserRole } from '../types/express.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { formatDualBranding, type OrganizationRow } from '../utils/branding.js';
 import { AppError, ForbiddenError, UnauthorizedError } from '../utils/errors.js';
+import { getUserTeachingScopes } from '../utils/teachingScope.js';
 import { isSmtpConfigured, sendPasswordResetOtpEmail } from '../utils/mailer.js';
 
 export const authRouter = Router();
 
-const loginSchema = z.object({
-  email: z.string().email().max(254),
-  password: z.string().min(4).max(200),
-});
+const loginSchema = z
+  .object({
+    email: z.string().max(254).optional(),
+    identifier: z.string().min(2).max(254).optional(),
+    orgCode: z.string().max(30).optional(),
+    password: z.string().min(4).max(200),
+  })
+  .refine((v) => Boolean((v.identifier || v.email)?.trim()), {
+    message: 'Email or Student ID is required',
+  });
+
+async function attachUserProfiles(context: Awaited<ReturnType<typeof buildSessionContext>>) {
+  const db = getDb();
+  const userId = context.user.id;
+  const orgId = context.user.organizationId ?? null;
+
+  const studentProfile =
+    context.user.role === 'student'
+      ? await db.queryOne(
+          orgId
+            ? `SELECT s.id, s.admission_no AS admission_number, s.roll_no AS roll_number, s.first_name, s.last_name,
+                      s.program_id, s.cohort_id, s.academic_year, s.semester, s.session_id,
+                      s.branch_id, p.name AS program_name, c.name AS cohort_name, b.name AS branch_name
+               FROM students s
+               LEFT JOIN academic_programs p ON p.id = s.program_id
+               LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
+               LEFT JOIN branches b ON b.id = s.branch_id
+               WHERE s.user_id = $1 AND s.organization_id = $2
+               LIMIT 1`
+            : `SELECT s.id, s.admission_no AS admission_number, s.roll_no AS roll_number, s.first_name, s.last_name,
+                      s.program_id, s.cohort_id, s.academic_year, s.semester, s.session_id,
+                      s.branch_id, p.name AS program_name, c.name AS cohort_name, b.name AS branch_name
+               FROM students s
+               LEFT JOIN academic_programs p ON p.id = s.program_id
+               LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
+               LEFT JOIN branches b ON b.id = s.branch_id
+               WHERE s.user_id = $1
+               LIMIT 1`,
+          orgId ? [userId, orgId] : [userId],
+        )
+      : null;
+
+  const employeeProfile = orgId
+    ? await db.queryOne(
+        `SELECT e.id, e.employee_code, e.first_name, e.last_name, e.designation, e.department,
+                e.branch_id, e.geofence_exempt, b.name AS branch_name,
+                b.latitude AS branch_lat, b.longitude AS branch_lng,
+                b.geofence_radius_meters, b.geofence_enabled
+         FROM employees e
+         LEFT JOIN branches b ON b.id = e.branch_id
+         WHERE e.user_id = $1 AND e.organization_id = $2
+         LIMIT 1`,
+        [userId, orgId],
+      )
+    : null;
+
+  const scopeCtx = orgId
+    ? await getUserTeachingScopes(db, orgId, userId, context.user.role)
+    : { isScoped: false, scopes: [] };
+
+  return {
+    ...context,
+    studentProfile: studentProfile ?? null,
+    employeeProfile: employeeProfile ?? null,
+    isClassScoped: scopeCtx.isScoped,
+    teachingScopes: scopeCtx.scopes,
+  };
+}
 
 async function buildSessionContext(userId: string, preferredOrgId?: string) {
   const db = getDb();
@@ -33,8 +98,9 @@ async function buildSessionContext(userId: string, preferredOrgId?: string) {
     permissions_json: string | null;
     phone: string | null;
     is_active: number;
+    must_change_password: number;
   }>(
-    `SELECT id, organization_id, branch_id, email, full_name, role, modules_json, permissions_json, phone, is_active
+    `SELECT id, organization_id, branch_id, email, full_name, role, modules_json, permissions_json, phone, is_active, must_change_password
      FROM users WHERE id = $1`,
     [userId],
   ))!;
@@ -80,6 +146,7 @@ async function buildSessionContext(userId: string, preferredOrgId?: string) {
       modules: access.modules,
       permissions: access.permissions,
       phone: user.phone,
+      mustChangePassword: Number(user.must_change_password) === 1,
     },
     activeOrganization: activeOrg ? formatDualBranding(activeOrg).tenant : null,
     branding: formatDualBranding(activeOrg),
@@ -92,18 +159,55 @@ async function buildSessionContext(userId: string, preferredOrgId?: string) {
 authRouter.post(
   '/login',
   asyncHandler(async (req, res) => {
-    const { email, password } = loginSchema.parse(req.body);
+    const { email, identifier, orgCode, password } = loginSchema.parse(req.body);
+    const rawIdentifier = (identifier || email || '').trim();
     const db = getDb();
-    const user = await db.queryOne<{
+    type LoginUserRow = {
       id: string;
       organization_id: string | null;
       role: UserRole;
       password_hash: string;
       is_active: number;
       token_version: number;
-    }>('SELECT id, organization_id, role, password_hash, is_active, token_version FROM users WHERE LOWER(email) = LOWER($1)', [
-      email.trim(),
-    ]);
+    };
+    let user: LoginUserRow | null = null;
+    if (rawIdentifier.includes('@')) {
+      user =
+        (await db.queryOne<LoginUserRow>(
+          'SELECT id, organization_id, role, password_hash, is_active, token_version FROM users WHERE LOWER(email) = LOWER($1)',
+          [rawIdentifier],
+        )) ?? null;
+    } else {
+      const trimmedOrg = orgCode?.trim();
+      const matches = await db.query<LoginUserRow>(
+        trimmedOrg
+          ? `SELECT u.id, u.organization_id, u.role, u.password_hash, u.is_active, u.token_version
+             FROM users u
+             LEFT JOIN organizations o ON o.id = u.organization_id
+             WHERE (
+               LOWER(u.login_id) = LOWER($1)
+               OR LOWER(u.email) = LOWER($1)
+               OR EXISTS (SELECT 1 FROM students s WHERE s.user_id = u.id AND LOWER(s.admission_no) = LOWER($1))
+             )
+               AND (LOWER(o.code) = LOWER($2) OR LOWER(o.name) = LOWER($2))
+             LIMIT 2`
+          : `SELECT u.id, u.organization_id, u.role, u.password_hash, u.is_active, u.token_version
+             FROM users u
+             WHERE LOWER(u.login_id) = LOWER($1)
+                OR LOWER(u.email) = LOWER($1)
+                OR EXISTS (SELECT 1 FROM students s WHERE s.user_id = u.id AND LOWER(s.admission_no) = LOWER($1))
+             LIMIT 2`,
+        trimmedOrg ? [rawIdentifier, trimmedOrg] : [rawIdentifier],
+      );
+      if (matches.length > 1) {
+        throw new AppError(
+          'Multiple institutions match this Student ID. Enter your School Code too.',
+          400,
+          'ORG_CODE_REQUIRED',
+        );
+      }
+      user = matches[0] ?? null;
+    }
 
     if (!user || user.is_active !== 1 || !(await bcrypt.compare(password, user.password_hash))) {
       throw new UnauthorizedError('Invalid email or password');
@@ -125,7 +229,7 @@ authRouter.post(
       tokenVersion: user.token_version,
     });
 
-    const context = await buildSessionContext(user.id);
+    const context = await attachUserProfiles(await buildSessionContext(user.id));
     res.json({ token, ...context });
   }),
 );
@@ -137,7 +241,7 @@ authRouter.get(
     const preferredOrgId = typeof req.headers['x-organization-id'] === 'string'
       ? req.headers['x-organization-id'].trim()
       : undefined;
-    res.json(await buildSessionContext(req.user!.id, preferredOrgId));
+    res.json(await attachUserProfiles(await buildSessionContext(req.user!.id, preferredOrgId)));
   }),
 );
 
@@ -168,7 +272,7 @@ authRouter.post(
 
     const hash = await bcrypt.hash(newPassword, 10);
     const nextTv = (row.token_version ?? 1) + 1;
-    await db.run('UPDATE users SET password_hash = $1, token_version = $2 WHERE id = $3', [
+    await db.run('UPDATE users SET password_hash = $1, token_version = $2, must_change_password = 0 WHERE id = $3', [
       hash,
       nextTv,
       req.user!.id,

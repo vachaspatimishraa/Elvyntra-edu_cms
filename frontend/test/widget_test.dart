@@ -9,10 +9,12 @@ import 'package:elvyntra_educrm/core/config/app_config.dart';
 import 'package:elvyntra_educrm/core/config/brand_config.g.dart';
 import 'package:elvyntra_educrm/core/network/api_client.dart';
 import 'package:elvyntra_educrm/features/auth/login_screen.dart';
+import 'package:elvyntra_educrm/features/dashboard/widgets/employee_workspace_card.dart';
 import 'package:elvyntra_educrm/features/users/users_and_access_screen.dart';
 import 'package:elvyntra_educrm/shared/widgets/app_shell.dart';
 import 'package:elvyntra_educrm/shared/widgets/date_time_picker_fields.dart';
 import 'package:elvyntra_educrm/shared/widgets/pdf_generators.dart';
+import 'package:elvyntra_educrm/shared/widgets/qr_code_box.dart';
 import 'package:elvyntra_educrm/shared/widgets/ui_kit.dart';
 
 class _TestAuthNotifier extends AuthNotifier {
@@ -729,5 +731,132 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Forgot Password (Email OTP)'), findsOneWidget);
     expect(find.text('admin@springfield.edu'), findsWidgets);
+  });
+
+  test('Student role is isolated, QR Code renders, and Employee Workspace displays geofence & attendance tools', () async {
+    final stu = UserModel.fromJson({
+      'id': 'u-stu-1',
+      'email': 'sps-2026-101@student.elvyntra.local',
+      'fullName': 'Lucky Sharma',
+      'role': 'student',
+      'modules': ['student_portal'],
+      'permissions': ['student_portal.access'],
+    });
+    expect(stu.isStudent, isTrue);
+    expect(stu.mustChangePassword, isFalse);
+    expect(stu.canViewStudents, isFalse);
+    expect(stu.canViewFees, isFalse);
+    expect(stu.canViewEmployees, isFalse);
+    expect(stu.canManageUsers, isFalse);
+
+    final stuMustReset = UserModel.fromJson({
+      'id': 'u-stu-2',
+      'email': 'lps20260001@student.elvyntra.local',
+      'fullName': 'Aarav Joshi',
+      'role': 'student',
+      'mustChangePassword': true,
+      'modules': ['student_portal'],
+      'permissions': ['student_portal.access'],
+    });
+    expect(stuMustReset.mustChangePassword, isTrue);
+
+    final teacher = UserModel.fromJson({
+      'id': 'u-tch-1',
+      'email': 'teacher@sps.edu',
+      'fullName': 'Anita Verma',
+      'role': 'teacher',
+      'modules': ['academics', 'students', 'hr'],
+      'permissions': [
+        EduPermissions.academicsView,
+        EduPermissions.calendarView,
+        EduPermissions.classworkView,
+        EduPermissions.classworkManage,
+      ],
+    });
+    expect(teacher.canViewCalendar, isTrue);
+    expect(teacher.canManageClasswork, isTrue);
+    expect(teacher.canManageCalendar, isFalse);
+  });
+
+  testWidgets('EmployeeWorkspaceCard and QrCodeBox render self-attendance and QR ID tools', (tester) async {
+    final teacherAuth = AuthState(
+      initialized: true,
+      token: 'tok',
+      vendor: VendorBranding.defaults(),
+      isClassScoped: true,
+      teachingScopes: const [
+        TeachingScopeModel(
+          programId: 'prog-9',
+          programName: 'Class 9',
+          subjectId: 'sub-eng',
+          subjectName: 'English',
+          canPostNotes: true,
+        ),
+      ],
+      user: const UserModel(
+        id: 'u-tch-1',
+        email: 'teacher@sps.edu',
+        fullName: 'Anita Verma',
+        role: 'staff',
+        modules: {'academics', 'students', 'hr'},
+        permissions: {'academics.view', 'classwork.manage'},
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [authProvider.overrideWith(() => _TestAuthNotifier(teacherAuth))],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  const QrCodeBox(data: 'ELVYNTRA-STU:SPS:2026-101', size: 80),
+                  EmployeeWorkspaceCard(
+                    onRefresh: () {},
+                    workspace: const {
+                      'employee': {
+                        'id': 'emp-1',
+                        'employeeCode': 'EMP-001',
+                        'fullName': 'Anita Verma',
+                        'designation': 'Senior Math Teacher',
+                        'department': 'Academics',
+                        'branchName': 'Main Campus',
+                        'geofenceExempt': false,
+                      },
+                      'geofence': {'enabled': true, 'radiusMeters': 150},
+                      'monthSummary': {'presentDays': 18, 'percentage': 94.5},
+                      'upcomingEvents': [
+                        {'title': 'Annual Sports Day', 'start_date': '2026-12-28'},
+                      ],
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(QrCodeBox), findsOneWidget);
+    expect(find.text('GPS Check In'), findsOneWidget);
+    expect(find.text('My Attendance Tracker'), findsOneWidget);
+    expect(find.text('Upload Notes / PDF'), findsOneWidget);
+    expect(find.text('Broadcast'), findsOneWidget);
+    expect(find.text('Class 9 • English'), findsOneWidget);
+  });
+
+  test('Teacher role presets include Class Teacher and Subject Teacher without standalone teacher roleId', () {
+    final classTeacher = kRolePresets.firstWhere((p) => p.roleId == 'class_teacher');
+    expect(kRolePresets.any((p) => p.roleId == 'subject_teacher'), isTrue);
+    expect(kRolePresets.any((p) => p.roleId == 'teacher'), isFalse);
+    expect(classTeacher.permissions.contains(EduPermissions.academicsManage), isTrue);
+    expect(classTeacher.permissions.contains(EduPermissions.calendarManage), isTrue);
+    expect(classTeacher.permissions.contains(EduPermissions.examsManage), isTrue);
+    expect(classTeacher.permissions.contains(EduPermissions.admitCardsManage), isTrue);
+    expect(classTeacher.permissions.contains(EduPermissions.attendanceStudentsMark), isTrue);
+    expect(classTeacher.permissions.contains(EduPermissions.attendanceEmployeesView), isFalse);
+    expect(classTeacher.permissions.contains(EduPermissions.leavesView), isFalse);
+    expect(classTeacher.permissions.contains(EduPermissions.payrollView), isFalse);
   });
 }

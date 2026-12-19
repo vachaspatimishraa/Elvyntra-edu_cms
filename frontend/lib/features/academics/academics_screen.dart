@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
 import '../students/widgets/student_dialogs.dart';
+import 'widgets/calendar_and_classwork_tabs.dart';
 
 class AcademicsScreen extends ConsumerStatefulWidget {
   const AcademicsScreen({super.key});
@@ -22,7 +23,7 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 5, vsync: this);
     _load();
   }
 
@@ -575,6 +576,8 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                   Tab(text: auth.vocab.programsPlural),
                   Tab(text: auth.vocab.cohortsPlural),
                   const Tab(text: 'Subjects'),
+                  const Tab(text: 'Academic Calendar'),
+                  const Tab(text: 'Homework, Notes & Results'),
                 ],
               ),
               const SizedBox(height: 12),
@@ -713,6 +716,12 @@ class _AcademicsScreenState extends ConsumerState<AcademicsScreen> with SingleTi
                       ],
                     );
                   },
+                ),
+                AcademicCalendarTab(programs: _programs, cohorts: _cohorts),
+                ClassworkNotesTab(
+                  programs: _programs,
+                  cohorts: _cohorts,
+                  subjects: _subjects,
                 ),
               ],
             ),

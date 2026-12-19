@@ -1107,6 +1107,7 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
     final canManageInv = user?.canManageInvoices == true;
     final canCollect = user?.canCollectFees == true;
     final canManageStruct = user?.canManageFeeStructures == true;
+    final canRemind = user?.canSendFeeReminders == true;
     final students = _filteredStudents();
     final invoices = _filteredInvoices();
     final payments = _filteredPayments();
@@ -1125,6 +1126,25 @@ class _FeesScreenState extends ConsumerState<FeesScreen> with SingleTickerProvid
                 title: 'Fees, Invoices & Receipts',
                 subtitle: 'Billing, discounts & fines, partial/full collection, defaulters, fee structures & PDF receipts',
                 actions: [
+                  if (canRemind)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final res = await ref.read(apiClientProvider).post('/communications/fee-reminders', data: {
+                            'channel': 'whatsapp',
+                          });
+                          if (!context.mounted) return;
+                          showAppSnack(
+                            context,
+                            'Fee Reminders -> Logged: ${res['remindersLogged'] ?? 0}, WhatsApp Sent: ${res['whatsappSent'] ?? 0}',
+                          );
+                        } catch (e) {
+                          if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                        }
+                      },
+                      icon: const Icon(Icons.chat_outlined, size: 18),
+                      label: const Text('WhatsApp Reminders'),
+                    ),
                   if (canManageInv)
                     FilledButton.icon(
                       onPressed: _createInvoiceDialog,

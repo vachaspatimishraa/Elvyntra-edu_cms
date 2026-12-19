@@ -19,6 +19,22 @@ CREATE TABLE IF NOT EXISTS organizations (
   address TEXT,
   website TEXT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  public_portal_enabled INTEGER NOT NULL DEFAULT 1,
+  upi_id TEXT,
+  upi_payee_name TEXT,
+  payment_gateway_provider TEXT NOT NULL DEFAULT 'none' CHECK (payment_gateway_provider IN ('none', 'upi_intent', 'razorpay', 'cashfree')),
+  payment_gateway_key TEXT,
+  payment_gateway_secret TEXT,
+  payment_webhook_secret TEXT,
+  whatsapp_provider TEXT NOT NULL DEFAULT 'none' CHECK (whatsapp_provider IN ('none', 'meta_cloud', 'twilio', 'custom_webhook')),
+  whatsapp_api_url TEXT,
+  whatsapp_api_token TEXT,
+  whatsapp_phone_number_id TEXT,
+  whatsapp_sender_number TEXT,
+  whatsapp_enabled INTEGER NOT NULL DEFAULT 0,
+  whatsapp_notify_absent INTEGER NOT NULL DEFAULT 1,
+  whatsapp_notify_fee_due INTEGER NOT NULL DEFAULT 1,
+  whatsapp_notify_admission INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
 
@@ -31,6 +47,10 @@ CREATE TABLE IF NOT EXISTS branches (
   phone TEXT,
   email TEXT,
   address TEXT,
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION,
+  geofence_radius_meters INTEGER NOT NULL DEFAULT 150,
+  geofence_enabled INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, code)
 );
@@ -51,13 +71,15 @@ CREATE TABLE IF NOT EXISTS users (
   organization_id TEXT REFERENCES organizations(id) ON DELETE CASCADE,
   branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
   email TEXT NOT NULL UNIQUE,
+  login_id TEXT,
   password_hash TEXT NOT NULL,
   full_name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('super_admin', 'org_admin', 'accountant', 'hr_manager', 'teacher', 'admissions_counselor', 'staff')),
+  role TEXT NOT NULL CHECK (role IN ('super_admin', 'org_admin', 'accountant', 'hr_manager', 'teacher', 'admissions_counselor', 'staff', 'student')),
   modules_json TEXT NOT NULL DEFAULT '[]',
   permissions_json TEXT NOT NULL DEFAULT '[]',
   phone TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
   token_version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 );
@@ -86,6 +108,7 @@ CREATE TABLE IF NOT EXISTS employees (
   account_number_masked TEXT,
   ifsc_or_routing TEXT,
   tax_id TEXT,
+  geofence_exempt INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, employee_code)
 );
@@ -148,6 +171,7 @@ CREATE TABLE IF NOT EXISTS students (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   session_id TEXT REFERENCES academic_sessions(id) ON DELETE SET NULL,
   program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL,
   cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
@@ -332,14 +356,15 @@ CREATE TABLE IF NOT EXISTS fee_payments (
 CREATE TABLE IF NOT EXISTS student_attendance (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  session_id TEXT NOT NULL REFERENCES academic_sessions(id) ON DELETE CASCADE,
-  cohort_id TEXT NOT NULL REFERENCES academic_cohorts(id) ON DELETE CASCADE,
+  session_id TEXT REFERENCES academic_sessions(id) ON DELETE CASCADE,
+  cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE CASCADE,
   student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
   subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
   subject_key TEXT NOT NULL DEFAULT '',
   attendance_date TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('present', 'absent', 'late', 'half_day', 'excused')),
+  status TEXT NOT NULL CHECK (status IN ('present', 'absent', 'late', 'half_day', 'leave', 'excused')),
   remarks TEXT,
+  alert_sent INTEGER NOT NULL DEFAULT 0,
   marked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   UNIQUE (organization_id, cohort_id, student_id, attendance_date, subject_key)
@@ -353,6 +378,13 @@ CREATE TABLE IF NOT EXISTS employee_attendance (
   status TEXT NOT NULL CHECK (status IN ('present', 'absent', 'late', 'half_day', 'on_leave', 'holiday')),
   check_in_time TEXT,
   check_out_time TEXT,
+  check_in_lat DOUBLE PRECISION,
+  check_in_lng DOUBLE PRECISION,
+  check_in_distance_meters DOUBLE PRECISION,
+  check_out_lat DOUBLE PRECISION,
+  check_out_lng DOUBLE PRECISION,
+  check_out_distance_meters DOUBLE PRECISION,
+  geofence_status TEXT DEFAULT 'not_checked',
   remarks TEXT,
   adjustment_type TEXT NOT NULL DEFAULT 'regular' CHECK (adjustment_type IN ('regular', 'backdated', 'advance')),
   adjustment_reason TEXT,
@@ -469,7 +501,8 @@ CREATE TABLE IF NOT EXISTS notices (
   branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
-  audience TEXT NOT NULL DEFAULT 'all' CHECK (audience IN ('all', 'students', 'employees', 'cohort')),
+  audience TEXT NOT NULL DEFAULT 'all' CHECK (audience IN ('all', 'students', 'employees', 'program', 'cohort')),
+  program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL,
   target_cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
   priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'important', 'urgent')),
   is_pinned INTEGER NOT NULL DEFAULT 0,
@@ -482,7 +515,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
-  channel TEXT NOT NULL DEFAULT 'in_app' CHECK (channel IN ('in_app', 'sms_log', 'email_log')),
+  channel TEXT NOT NULL DEFAULT 'in_app' CHECK (channel IN ('in_app', 'sms_log', 'email_log', 'whatsapp')),
   category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general', 'fee_reminder', 'leave', 'document', 'notice')),
   title TEXT NOT NULL,
   message TEXT NOT NULL,
@@ -591,3 +624,141 @@ CREATE INDEX IF NOT EXISTS idx_student_att_date ON student_attendance(organizati
 CREATE INDEX IF NOT EXISTS idx_emp_att_date ON employee_attendance(organization_id, attendance_date);
 CREATE INDEX IF NOT EXISTS idx_notices_org ON notices(organization_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_notifications_org_user ON notifications(organization_id, user_id, is_read, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS whatsapp_logs (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  recipient_phone TEXT NOT NULL,
+  recipient_name TEXT,
+  recipient_type TEXT NOT NULL DEFAULT 'custom',
+  recipient_id TEXT,
+  event_type TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  message_body TEXT NOT NULL,
+  media_url TEXT,
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('queued', 'sent', 'failed', 'skipped')),
+  provider_message_id TEXT,
+  error_message TEXT,
+  sent_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE TABLE IF NOT EXISTS academic_calendar_events (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
+  session_id TEXT REFERENCES academic_sessions(id) ON DELETE SET NULL,
+  program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL,
+  cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK (event_type IN ('holiday', 'pt1', 'pt2', 'pt3', 'half_term_exam', 'annual_exam', 'annual_function', 'freshers', 'farewell', 'sports_day', 'other')),
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  is_holiday INTEGER NOT NULL DEFAULT 0,
+  description TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  updated_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE TABLE IF NOT EXISTS student_promotions (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  from_session_id TEXT REFERENCES academic_sessions(id) ON DELETE SET NULL,
+  to_session_id TEXT REFERENCES academic_sessions(id) ON DELETE SET NULL,
+  from_program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL,
+  to_program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL,
+  from_cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
+  to_cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
+  action TEXT NOT NULL CHECK (action IN ('promoted', 'retained', 'alumni')),
+  remarks TEXT,
+  promoted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE TABLE IF NOT EXISTS class_resources (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
+  session_id TEXT REFERENCES academic_sessions(id) ON DELETE SET NULL,
+  program_id TEXT NOT NULL REFERENCES academic_programs(id) ON DELETE CASCADE,
+  cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL,
+  subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
+  resource_type TEXT NOT NULL CHECK (resource_type IN ('homework', 'classwork', 'notes', 'assignment', 'material', 'result')),
+  title TEXT NOT NULL,
+  description TEXT,
+  due_date TEXT,
+  attachment_url TEXT,
+  attachment_name TEXT,
+  mime_type TEXT,
+  posted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  updated_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE TABLE IF NOT EXISTS student_resource_completions (
+  resource_id TEXT NOT NULL REFERENCES class_resources(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  completed_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  PRIMARY KEY (resource_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS payment_webhook_events (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  external_payment_id TEXT NOT NULL,
+  invoice_id TEXT REFERENCES fee_invoices(id) ON DELETE SET NULL,
+  amount_paid NUMERIC(12,2) NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  UNIQUE (organization_id, external_payment_id)
+);
+
+CREATE TABLE IF NOT EXISTS exam_marks (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  marks_obtained DOUBLE PRECISION,
+  max_marks DOUBLE PRECISION NOT NULL DEFAULT 100,
+  passing_marks DOUBLE PRECISION NOT NULL DEFAULT 33,
+  is_absent INTEGER NOT NULL DEFAULT 0,
+  grade TEXT,
+  remarks TEXT,
+  entered_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  updated_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  UNIQUE (organization_id, exam_id, subject_id, student_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_exam_marks_exam ON exam_marks(organization_id, exam_id, student_id);
+
+CREATE INDEX IF NOT EXISTS idx_whatsapp_logs_org ON whatsapp_logs(organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_calendar_org_dates ON academic_calendar_events(organization_id, start_date, end_date);
+CREATE INDEX IF NOT EXISTS idx_promotions_org_student ON student_promotions(organization_id, student_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_class_resources_org ON class_resources(organization_id, program_id, cohort_id, resource_type, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_teaching_scopes (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  program_id TEXT NOT NULL REFERENCES academic_programs(id) ON DELETE CASCADE,
+  cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE CASCADE,
+  subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
+  can_manage_students INTEGER NOT NULL DEFAULT 0,
+  can_mark_attendance INTEGER NOT NULL DEFAULT 1,
+  can_post_notes INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_teaching_scopes_user ON user_teaching_scopes(organization_id, user_id, program_id);
+
+ALTER TABLE academic_calendar_events ADD COLUMN IF NOT EXISTS program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL;
+ALTER TABLE academic_calendar_events ADD COLUMN IF NOT EXISTS cohort_id TEXT REFERENCES academic_cohorts(id) ON DELETE SET NULL;
+ALTER TABLE notices ADD COLUMN IF NOT EXISTS program_id TEXT REFERENCES academic_programs(id) ON DELETE SET NULL;
+ALTER TABLE notices DROP CONSTRAINT IF EXISTS notices_audience_check;
+ALTER TABLE notices ADD CONSTRAINT notices_audience_check CHECK (audience IN ('all', 'students', 'employees', 'program', 'cohort'));
+ALTER TABLE class_resources DROP CONSTRAINT IF EXISTS class_resources_resource_type_check;
+ALTER TABLE class_resources ADD CONSTRAINT class_resources_resource_type_check CHECK (resource_type IN ('homework', 'classwork', 'notes', 'assignment', 'material', 'result'));

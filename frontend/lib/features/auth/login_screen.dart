@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/auth/auth_provider.dart';
+import '../../core/config/app_config.dart';
 import '../../core/config/brand_config.g.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
@@ -29,14 +30,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _submit() async {
     if (_emailCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
-      setState(() => _localError = 'Enter both email and password');
-      showAppSnack(context, 'Enter both email and password', isError: true);
+      setState(() => _localError = 'Enter both Email / Student ID and password');
+      showAppSnack(context, 'Enter both Email / Student ID and password', isError: true);
       return;
     }
     setState(() => _localError = null);
     try {
-      await ref.read(authProvider.notifier).login(_emailCtrl.text, _passCtrl.text);
-      if (mounted) context.go('/dashboard');
+      await ref.read(authProvider.notifier).login(
+            _emailCtrl.text,
+            _passCtrl.text,
+          );
+      final user = ref.read(authProvider).user;
+      if (AppConfig.isStudentAppMode && user != null && !user.isStudent) {
+        await ref.read(authProvider.notifier).logout();
+        if (mounted) {
+          setState(() => _localError = 'Please sign in with a Student ID account in Student App mode.');
+        }
+        return;
+      }
+      if (mounted) {
+        context.go(user?.isStudent == true ? '/student-home' : '/dashboard');
+      }
     } catch (e) {
       final msg = e.toString().replaceFirst(RegExp(r'^(ApiException|Exception):\s*'), '').trim();
       if (mounted) {
@@ -156,7 +170,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Sign in to your institution staff workspace',
+                              AppConfig.isStudentAppMode
+                                  ? 'Sign in with your Student ID to view attendance, homework & fees'
+                                  : 'Sign in with Work Email or Student ID',
                               textAlign: isWide ? TextAlign.start : TextAlign.center,
                               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -166,9 +182,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             TextField(
                               controller: _emailCtrl,
                               keyboardType: TextInputType.emailAddress,
-                              decoration: const InputDecoration(
-                                labelText: 'Work Email',
-                                prefixIcon: Icon(Icons.email_outlined),
+                              decoration: InputDecoration(
+                                labelText: AppConfig.isStudentAppMode
+                                    ? 'Student Login ID (e.g. lps20260001)'
+                                    : 'Work Email or Student ID (e.g. lps20260001)',
+                                prefixIcon: const Icon(Icons.badge_outlined),
                               ),
                             ),
                             const SizedBox(height: 12),

@@ -115,6 +115,56 @@ class TenantBranding {
   InstitutionVocabulary get vocab => InstitutionVocabulary(institutionType);
 }
 
+class TeachingScopeModel {
+  final String id;
+  final String programId;
+  final String? cohortId;
+  final String? subjectId;
+  final bool canManageStudents;
+  final bool canMarkAttendance;
+  final bool canPostNotes;
+  final String? programName;
+  final String? cohortName;
+  final String? subjectName;
+
+  const TeachingScopeModel({
+    this.id = '',
+    required this.programId,
+    this.cohortId,
+    this.subjectId,
+    this.canManageStudents = false,
+    this.canMarkAttendance = false,
+    this.canPostNotes = false,
+    this.programName,
+    this.cohortName,
+    this.subjectName,
+  });
+
+  factory TeachingScopeModel.fromJson(Map<String, dynamic> json) {
+    return TeachingScopeModel(
+      id: json['id']?.toString() ?? '',
+      programId: json['programId']?.toString() ?? json['program_id']?.toString() ?? '',
+      cohortId: json['cohortId']?.toString() ?? json['cohort_id']?.toString(),
+      subjectId: json['subjectId']?.toString() ?? json['subject_id']?.toString(),
+      canManageStudents: json['canManageStudents'] == true || json['can_manage_students'] == 1,
+      canMarkAttendance: json['canMarkAttendance'] == true || json['can_mark_attendance'] == 1,
+      canPostNotes: json['canPostNotes'] == true || json['can_post_notes'] == 1,
+      programName: json['programName']?.toString() ?? json['program_name']?.toString(),
+      cohortName: json['cohortName']?.toString() ?? json['cohort_name']?.toString(),
+      subjectName: json['subjectName']?.toString() ?? json['subject_name']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toPayload() => {
+        'programId': programId,
+        if (cohortId != null && cohortId!.isNotEmpty) 'cohortId': cohortId,
+        if (subjectId != null && subjectId!.isNotEmpty) 'subjectId': subjectId,
+        'canManageStudents': canManageStudents,
+        'canMarkAttendance': canMarkAttendance,
+        'canPostNotes': canPostNotes,
+      };
+}
+
 class UserModel {
   final String id;
   final String? organizationId;
@@ -125,6 +175,9 @@ class UserModel {
   final Set<String> modules;
   final Set<String> permissions;
   final String? phone;
+  final bool mustChangePassword;
+  final bool isClassScoped;
+  final List<TeachingScopeModel> teachingScopes;
 
   const UserModel({
     required this.id,
@@ -136,6 +189,9 @@ class UserModel {
     this.modules = const {},
     this.permissions = const {},
     this.phone,
+    this.mustChangePassword = false,
+    this.isClassScoped = false,
+    this.teachingScopes = const [],
   });
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
@@ -172,6 +228,12 @@ class UserModel {
       modules: resolvedMods,
       permissions: resolvedPerms,
       phone: json['phone']?.toString(),
+      mustChangePassword: json['mustChangePassword'] == true,
+      isClassScoped: json['isClassScoped'] == true,
+      teachingScopes: ((json['teachingScopes'] as List?) ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(TeachingScopeModel.fromJson)
+          .toList(),
     );
   }
 
@@ -181,6 +243,7 @@ class UserModel {
   bool get isAccountant => role == 'accountant';
   bool get isHrManager => role == 'hr_manager';
   bool get isTeacher => role == 'teacher';
+  bool get isStudent => role == 'student';
 
   bool hasModule(EduModule module) => AccessPolicy.canAccessModule(this, module);
   bool hasPermission(String permission) => AccessPolicy.hasPermission(this, permission);
@@ -190,6 +253,12 @@ class UserModel {
   bool get canManageAcademics => hasPermission(EduPermissions.academicsManage);
   bool get canViewAcademics =>
       hasPermission(EduPermissions.academicsView) || canManageAcademics;
+  bool get canManageCalendar => hasPermission(EduPermissions.calendarManage) || canManageAcademics;
+  bool get canViewCalendar =>
+      hasPermission(EduPermissions.calendarView) || canManageCalendar || canViewAcademics;
+  bool get canManageClasswork => hasPermission(EduPermissions.classworkManage) || canManageAcademics;
+  bool get canViewClasswork =>
+      hasPermission(EduPermissions.classworkView) || canManageClasswork || canViewAcademics;
   bool get canManageExams => hasPermission(EduPermissions.examsManage);
   bool get canManageAdmitCards => hasPermission(EduPermissions.admitCardsManage) || canManageExams;
   bool get canViewExams =>
@@ -267,6 +336,10 @@ class AuthState {
   final List<TenantBranding> organizations;
   final List<Map<String, dynamic>> branches;
   final List<Map<String, dynamic>> sessions;
+  final Map<String, dynamic>? studentProfile;
+  final Map<String, dynamic>? employeeProfile;
+  final bool isClassScoped;
+  final List<TeachingScopeModel> teachingScopes;
   final String? error;
 
   const AuthState({
@@ -279,6 +352,10 @@ class AuthState {
     this.organizations = const [],
     this.branches = const [],
     this.sessions = const [],
+    this.studentProfile,
+    this.employeeProfile,
+    this.isClassScoped = false,
+    this.teachingScopes = const [],
     this.error,
     this.hasCachedSession = false,
   });
@@ -286,6 +363,7 @@ class AuthState {
   final bool hasCachedSession;
 
   bool get isAuthenticated => token != null && token!.isNotEmpty && user != null;
+  bool get isStudentSession => user?.isStudent == true;
 
   String get effectiveTitle {
     if (AppConfig.overrideAppTitle.isNotEmpty) return AppConfig.overrideAppTitle;
@@ -340,6 +418,10 @@ class AuthState {
     List<TenantBranding>? organizations,
     List<Map<String, dynamic>>? branches,
     List<Map<String, dynamic>>? sessions,
+    Map<String, dynamic>? studentProfile,
+    Map<String, dynamic>? employeeProfile,
+    bool? isClassScoped,
+    List<TeachingScopeModel>? teachingScopes,
     String? error,
     bool? hasCachedSession,
     bool clearSession = false,
@@ -355,6 +437,10 @@ class AuthState {
         organizations: const [],
         branches: const [],
         sessions: const [],
+        studentProfile: null,
+        employeeProfile: null,
+        isClassScoped: false,
+        teachingScopes: const [],
         error: error,
         hasCachedSession: false,
       );
@@ -369,6 +455,10 @@ class AuthState {
       organizations: organizations ?? this.organizations,
       branches: branches ?? this.branches,
       sessions: sessions ?? this.sessions,
+      studentProfile: studentProfile ?? this.studentProfile,
+      employeeProfile: employeeProfile ?? this.employeeProfile,
+      isClassScoped: isClassScoped ?? this.isClassScoped,
+      teachingScopes: teachingScopes ?? this.teachingScopes,
       error: error,
       hasCachedSession: hasCachedSession ?? this.hasCachedSession,
     );

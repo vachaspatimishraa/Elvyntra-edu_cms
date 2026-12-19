@@ -46,6 +46,10 @@ abstract final class EduPermissions {
   static const String examsView = 'exams.view';
   static const String examsManage = 'exams.manage';
   static const String admitCardsManage = 'admit_cards.manage';
+  static const String calendarView = 'calendar.view';
+  static const String calendarManage = 'calendar.manage';
+  static const String classworkView = 'classwork.view';
+  static const String classworkManage = 'classwork.manage';
 
   // Students & Docs
   static const String studentsView = 'students.view';
@@ -96,6 +100,10 @@ abstract final class EduPermissions {
     EduPermissionDef(examsView, EduModule.academics, 'View Exams, Exam Timetable & Admit Cards'),
     EduPermissionDef(examsManage, EduModule.academics, 'Create & Manage Exams and Exam Timetable'),
     EduPermissionDef(admitCardsManage, EduModule.academics, 'Generate & Manage Admit Cards'),
+    EduPermissionDef(calendarView, EduModule.academics, 'View Academic Calendar Events & PDF'),
+    EduPermissionDef(calendarManage, EduModule.academics, 'Create & Manage Academic Calendar'),
+    EduPermissionDef(classworkView, EduModule.academics, 'View Homework, Classwork & Study Notes'),
+    EduPermissionDef(classworkManage, EduModule.academics, 'Post & Manage Homework & Notes'),
 
     EduPermissionDef(studentsView, EduModule.students, 'View Students'),
     EduPermissionDef(studentsManage, EduModule.students, 'Add & Edit Students'),
@@ -144,6 +152,8 @@ abstract final class EduPermissions {
     admissionsManage: [admissionsView],
     admissionsConvert: [admissionsView],
     academicsManage: [academicsView],
+    calendarManage: [calendarView],
+    classworkManage: [classworkView],
     studentsManage: [studentsView],
     studentsDocsView: [studentsView],
     studentsDocsManage: [studentsDocsView, studentsView],
@@ -277,6 +287,39 @@ final List<RolePresetDef> kRolePresets = [
       EduPermissions.studentsManage,
       EduPermissions.studentsDocsView,
       EduPermissions.studentsDocsManage,
+    },
+  ),
+  const RolePresetDef(
+    roleId: 'class_teacher',
+    label: 'Class Teacher (Class-Scoped)',
+    modules: {'academics', 'students', 'exams', 'hr'},
+    permissions: {
+      EduPermissions.academicsView,
+      EduPermissions.academicsManage,
+      EduPermissions.calendarView,
+      EduPermissions.calendarManage,
+      EduPermissions.classworkView,
+      EduPermissions.classworkManage,
+      EduPermissions.examsView,
+      EduPermissions.examsManage,
+      EduPermissions.admitCardsManage,
+      EduPermissions.studentsView,
+      EduPermissions.studentsManage,
+      EduPermissions.attendanceStudentsView,
+      EduPermissions.attendanceStudentsMark,
+    },
+  ),
+  const RolePresetDef(
+    roleId: 'subject_teacher',
+    label: 'Subject Teacher (Notes & Attendance)',
+    modules: {'academics', 'hr'},
+    permissions: {
+      EduPermissions.academicsView,
+      EduPermissions.calendarView,
+      EduPermissions.classworkView,
+      EduPermissions.classworkManage,
+      EduPermissions.attendanceStudentsView,
+      EduPermissions.attendanceStudentsMark,
     },
   ),
   const RolePresetDef(

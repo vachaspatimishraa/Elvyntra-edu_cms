@@ -88,11 +88,12 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
-  Future<void> login(String email, String password) async {
+  Future<void> login(String identifier, String password, {String? orgCode}) async {
     state = state.copyWith(loading: true, error: null);
     try {
       final res = await _api.post('/auth/login', data: {
-        'email': email.trim(),
+        'identifier': identifier.trim(),
+        if (orgCode != null && orgCode.trim().isNotEmpty) 'orgCode': orgCode.trim(),
         'password': password,
       });
 
@@ -146,6 +147,15 @@ class AuthNotifier extends Notifier<AuthState> {
         .toList();
     final branches = ((res['branches'] as List?) ?? []).cast<Map<String, dynamic>>();
     final sessions = ((res['sessions'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final studentProfile = res['studentProfile'] as Map<String, dynamic>?;
+    final employeeProfile = res['employeeProfile'] as Map<String, dynamic>?;
+    final isClassScoped = res['isClassScoped'] == true || user.isClassScoped;
+    final teachingScopes = res['teachingScopes'] != null
+        ? ((res['teachingScopes'] as List?) ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(TeachingScopeModel.fromJson)
+            .toList()
+        : user.teachingScopes;
 
     _api.setAuth(token: token, organizationId: activeOrg?.id);
 
@@ -159,6 +169,10 @@ class AuthNotifier extends Notifier<AuthState> {
       organizations: orgs,
       branches: branches,
       sessions: sessions,
+      studentProfile: studentProfile,
+      employeeProfile: employeeProfile,
+      isClassScoped: isClassScoped,
+      teachingScopes: teachingScopes,
     );
   }
 

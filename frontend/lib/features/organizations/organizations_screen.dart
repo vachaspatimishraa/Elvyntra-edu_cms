@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
+import 'widgets/integrations_and_geofence.dart';
 
 class OrganizationsScreen extends ConsumerStatefulWidget {
   const OrganizationsScreen({super.key});
@@ -29,7 +30,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     _load();
   }
 
@@ -60,7 +61,8 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
     }
 
     try {
-      final orgsRes = await api.get('/organizations');
+      final isSuper = ref.read(authProvider).user?.isSuperAdmin == true;
+      final orgsRes = isSuper ? await api.get('/organizations') : const {'items': []};
       Map<String, dynamic> branchesRes = const {'items': []};
       Map<String, dynamic> sessionsRes = const {'items': []};
       if (active != null) {
@@ -484,6 +486,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                   Tab(text: 'Branding & Profile'),
                   Tab(text: 'Organizations'),
                   Tab(text: 'Branches & Sessions'),
+                  Tab(text: 'WhatsApp & Payments'),
                 ],
               ),
               const SizedBox(height: 14),
@@ -669,6 +672,18 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                             subtitle: Text('${b['address'] ?? '-'} • ${b['phone'] ?? ''}'),
                             trailingWidgets: [
                               if (b['is_main'] == 1) const StatusBadge('active'),
+                              if (b['geofence_enabled'] == 1)
+                                StatusBadge('GPS ${b['geofence_radius_meters'] ?? 150}m'),
+                              OutlinedButton.icon(
+                                onPressed: () => openBranchGeofenceDialog(
+                                  context: context,
+                                  ref: ref,
+                                  branch: b,
+                                  onSaved: _load,
+                                ),
+                                icon: const Icon(Icons.location_on_outlined, size: 16),
+                                label: const Text('Geofence'),
+                              ),
                               if (user?.isSuperAdmin == true && _branches.length > 1)
                                 IconButton(
                                   tooltip: 'Delete Branch',
@@ -745,6 +760,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                           )),
                   ],
                 ),
+                const OrgIntegrationsTab(),
               ],
             ),
     );

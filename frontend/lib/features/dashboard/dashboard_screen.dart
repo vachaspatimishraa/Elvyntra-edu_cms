@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
+import 'widgets/broadcast_dialog.dart';
+import 'widgets/employee_workspace_card.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -51,6 +53,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final funnel = ((_data['admissionFunnel'] as List?) ?? []).cast<Map<String, dynamic>>();
     final stuAtt = (kpis['studentAttendanceToday'] as Map<String, dynamic>?) ?? {};
     final empAtt = (kpis['employeeAttendanceToday'] as Map<String, dynamic>?) ?? {};
+    final myWorkspace = _data['myWorkspace'] as Map<String, dynamic>?;
     final showStudents = vis['students'] == true || user?.canViewStudents == true;
     final showEmployees = vis['employees'] == true || user?.canViewEmployees == true || user?.canViewLeaves == true;
     final showFees = vis['fees'] == true || user?.canViewFees == true;
@@ -68,6 +71,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 : 'Platform ready • Create your first organization to get started',
             actions: [
               OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh, size: 18), label: const Text('Refresh')),
+              if (hasOrg &&
+                  (auth.user?.isAdmin == true ||
+                      auth.user?.canManageClasswork == true ||
+                      auth.user?.canManageStudents == true ||
+                      auth.teachingScopes.isNotEmpty))
+                FilledButton.tonalIcon(
+                  onPressed: () => showBroadcastDialog(context, ref, onSent: _load),
+                  icon: const Icon(Icons.campaign_outlined, size: 18),
+                  label: const Text('Broadcast'),
+                ),
               if (hasOrg && auth.user?.canManageStudents == true)
                 FilledButton.icon(
                   onPressed: () => context.go('/students'),
@@ -108,6 +121,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
             )
           else ...[
+            if (myWorkspace != null) ...[
+              EmployeeWorkspaceCard(workspace: myWorkspace, onRefresh: _load),
+              const SizedBox(height: 16),
+            ],
             if (showStudents || showEmployees || showFees || showDocs)
               ResponsiveKpiGrid(
                 minTileWidth: 220,

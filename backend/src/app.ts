@@ -13,6 +13,7 @@ import { attendanceRouter } from './routes/attendance.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { brandingRouter } from './routes/branding.routes.js';
 import { communicationsRouter } from './routes/communications.routes.js';
+import { cronRouter } from './routes/cron.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { documentsRouter } from './routes/documents.routes.js';
 import { employeesRouter } from './routes/employees.routes.js';
@@ -20,6 +21,8 @@ import { examsRouter } from './routes/exams.routes.js';
 import { feesRouter } from './routes/fees.routes.js';
 import { hrRouter } from './routes/hr.routes.js';
 import { organizationsRouter } from './routes/organizations.routes.js';
+import { publicRouter, renderPublicPortalPage } from './routes/public.routes.js';
+import { studentPortalRouter } from './routes/studentPortal.routes.js';
 import { studentsRouter } from './routes/students.routes.js';
 
 function createAuthRateLimiter(maxRequests = 25, windowMs = 15 * 60 * 1000) {
@@ -71,7 +74,14 @@ export function createApp() {
       origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',').map((s) => s.trim()).filter(Boolean),
     }),
   );
-  app.use(express.json({ limit: '2mb' }));
+  app.use(
+    express.json({
+      limit: '2mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     const incomingId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].trim() : '';
@@ -132,6 +142,16 @@ export function createApp() {
   app.use('/api/v1/auth/reset-password-otp', authLimiter);
   app.use('/api/v1/organizations/users/:id/reset-password', authLimiter);
 
+  app.get('/portal/:orgCode', (_req, res, next) => {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+    );
+    next();
+  }, renderPublicPortalPage);
+
+  app.use('/api/v1/public', publicRouter);
+  app.use('/api/v1/cron', cronRouter);
   app.use('/api/v1/branding', brandingRouter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/organizations', organizationsRouter);
@@ -139,6 +159,7 @@ export function createApp() {
   app.use('/api/v1/exams', examsRouter);
   app.use('/api/v1/admissions', admissionsRouter);
   app.use('/api/v1/students', studentsRouter);
+  app.use('/api/v1/student-portal', studentPortalRouter);
   app.use('/api/v1/documents', documentsRouter);
   app.use('/api/v1/fees', feesRouter);
   app.use('/api/v1/employees', employeesRouter);

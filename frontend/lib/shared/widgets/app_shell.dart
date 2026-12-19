@@ -268,6 +268,12 @@ class AppShell extends ConsumerWidget {
           visibleFor: (u) => u.canManageUsers,
         ),
         NavDestination(
+          route: '/integrations',
+          label: 'WhatsApp & Geo',
+          icon: Icons.hub_outlined,
+          visibleFor: (u) => u.isAdmin,
+        ),
+        NavDestination(
           route: '/organizations',
           label: 'Org & Branding',
           icon: Icons.business_outlined,

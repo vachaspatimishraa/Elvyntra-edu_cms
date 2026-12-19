@@ -5,7 +5,8 @@ export type UserRole =
   | 'hr_manager'
   | 'teacher'
   | 'admissions_counselor'
-  | 'staff';
+  | 'staff'
+  | 'student';
 
 export interface AuthUser {
   id: string;

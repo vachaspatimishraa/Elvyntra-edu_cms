@@ -37,6 +37,10 @@ export const EDU_PERMISSIONS: PermissionDefinition[] = [
   { id: 'exams.view', module: 'academics', label: 'View Exams, Exam Timetable & Admit Cards' },
   { id: 'exams.manage', module: 'academics', label: 'Create & Manage Exams and Exam Timetable' },
   { id: 'admit_cards.manage', module: 'academics', label: 'Generate & Manage Student Admit Cards' },
+  { id: 'calendar.view', module: 'academics', label: 'View Academic Calendar Events & PDF' },
+  { id: 'calendar.manage', module: 'academics', label: 'Create & Manage Academic Calendar' },
+  { id: 'classwork.view', module: 'academics', label: 'View Homework, Classwork & Study Notes' },
+  { id: 'classwork.manage', module: 'academics', label: 'Post & Manage Homework, Classwork & Study Notes' },
   // Students & Docs
   { id: 'students.view', module: 'students', label: 'View Students' },
   { id: 'students.manage', module: 'students', label: 'Add, Edit & Delete Students' },
@@ -120,11 +124,19 @@ export const ROLE_PRESETS: Record<string, { label: string; modules: string[]; pe
       'leaves.apply',
     ],
   },
+  student: {
+    label: 'Student',
+    modules: ['student_portal'],
+    permissions: ['student_portal.access'],
+  },
   teacher: {
     label: 'Teacher / Faculty',
     modules: ['academics', 'students', 'hr'],
     permissions: [
       'academics.view',
+      'calendar.view',
+      'classwork.view',
+      'classwork.manage',
       'students.view',
       'attendance.students.view',
       'attendance.students.mark',
@@ -158,7 +170,7 @@ export const ROLE_PRESETS: Record<string, { label: string; modules: string[]; pe
 };
 
 export const ASSIGNABLE_ROLE_PRESETS = Object.fromEntries(
-  Object.entries(ROLE_PRESETS).filter(([roleId]) => roleId !== 'teacher'),
+  Object.entries(ROLE_PRESETS).filter(([roleId]) => roleId !== 'teacher' && roleId !== 'student'),
 );
 
 export function isAdminRole(role: UserRole): boolean {
@@ -185,6 +197,9 @@ export function resolveEffectiveAccess(
   storedModulesJson?: string | null,
   storedPermissionsJson?: string | null,
 ): { modules: string[]; permissions: string[] } {
+  if (role === 'student') {
+    return { modules: ['student_portal'], permissions: ['student_portal.access'] };
+  }
   if (isAdminRole(role)) {
     return { modules: [...ALL_MODULE_IDS], permissions: [...ALL_PERMISSION_IDS] };
   }
@@ -214,6 +229,9 @@ export function userHasPermission(
   user: { role: UserRole; modules: string[]; permissions: string[] },
   permission: string,
 ): boolean {
+  if (user.role === 'student') {
+    return permission === 'student_portal.access';
+  }
   if (isAdminRole(user.role)) {
     return ALL_PERMISSION_IDS.includes(permission);
   }

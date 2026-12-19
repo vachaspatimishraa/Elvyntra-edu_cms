@@ -179,8 +179,8 @@ class StudentDialogs {
                       TextField(
                         controller: admissionNo,
                         decoration: const InputDecoration(
-                          labelText: 'Admission No.',
-                          hintText: 'Auto-generated if empty',
+                          labelText: 'Admission No. / Student ID',
+                          hintText: 'Leave blank to auto-generate (e.g. lps20260001)',
                         ),
                       ),
                       TextField(controller: rollNo, decoration: const InputDecoration(labelText: 'Roll No.')),

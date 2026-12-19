@@ -55,6 +55,7 @@ const employeeSchema = z.object({
   basicSalary: z.number().nonnegative().optional(),
   hra: z.number().nonnegative().optional(),
   allowances: z.number().nonnegative().optional(),
+  geofenceExempt: z.boolean().optional(),
 });
 
 employeesRouter.get(
@@ -105,7 +106,7 @@ employeesRouter.get(
         WITH paged AS (
           SELECT e.id, e.organization_id, e.branch_id, e.user_id, e.employee_code, e.first_name, e.last_name,
                  e.email, e.phone, e.dob, e.gender, e.department, e.designation, e.employee_type, e.employment_status,
-                 e.joining_date, e.qualification, e.specialization, e.address, e.created_at
+                 e.joining_date, e.qualification, e.specialization, e.address, e.geofence_exempt, e.created_at
                  ${canSeeBankTax ? ', e.bank_name, e.account_number_masked, e.ifsc_or_routing, e.tax_id' : ''}
           FROM employees e
           ${whereSql}
@@ -254,8 +255,8 @@ employeesRouter.post(
            id, organization_id, branch_id, user_id, employee_code, first_name, last_name,
            email, phone, dob, gender, department, designation, employee_type, employment_status,
            joining_date, qualification, specialization, address, bank_name, account_number_masked,
-           ifsc_or_routing, tax_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+           ifsc_or_routing, tax_id, geofence_exempt
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
         [
           id,
           req.tenantId,
@@ -280,6 +281,7 @@ employeesRouter.post(
           data.accountNumberMasked || null,
           data.ifscOrRouting || null,
           data.taxId || null,
+          data.geofenceExempt ? 1 : 0,
         ],
       );
 
@@ -351,8 +353,9 @@ employeesRouter.patch(
            bank_name = $17,
            account_number_masked = $18,
            ifsc_or_routing = $19,
-           tax_id = $20
-         WHERE id = $21 AND organization_id = $22`,
+           tax_id = $20,
+           geofence_exempt = COALESCE($21, geofence_exempt)
+         WHERE id = $22 AND organization_id = $23`,
         [
           data.branchId ?? null,
           data.employeeCode?.trim() || null,
@@ -374,6 +377,7 @@ employeesRouter.patch(
           nextNullable(data.accountNumberMasked, existing.account_number_masked),
           nextNullable(data.ifscOrRouting, existing.ifsc_or_routing),
           nextNullable(data.taxId, existing.tax_id),
+          data.geofenceExempt === undefined ? null : data.geofenceExempt ? 1 : 0,
           req.params.id,
           req.tenantId,
         ],

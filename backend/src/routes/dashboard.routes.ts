@@ -4,6 +4,7 @@ import { getDb } from '../db/connection.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { getUserTeachingScopes } from '../utils/teachingScope.js';
 
 export const dashboardRouter = Router();
 dashboardRouter.use(requireAuth, requireTenant);
@@ -103,6 +104,134 @@ dashboardRouter.get(
       ? inquiries.filter((i) => i.stage !== 'enrolled' && i.stage !== 'lost').reduce((acc, i) => acc + i.cnt, 0)
       : null;
 
+    // Personal Employee Workspace summary (geofence check-in/out + attendance + payslip + calendar)
+    const now = new Date();
+    const todayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const monthPrefix = todayDate.slice(0, 7);
+
+    const linkedEmployee = await db.queryOne<{
+      id: string;
+      employee_code: string;
+      first_name: string;
+      last_name: string;
+      designation: string;
+      department: string;
+      branch_id: string | null;
+      geofence_exempt: number;
+    }>(
+      `SELECT id, employee_code, first_name, last_name, designation, department, branch_id, geofence_exempt
+       FROM employees WHERE user_id = $1 AND organization_id = $2 LIMIT 1`,
+      [user.id, orgId],
+    );
+
+    let myWorkspace: Record<string, unknown> | null = null;
+    if (linkedEmployee) {
+      const [branch, todayAtt, monthAttRows, latestPayslip, upcomingEvents, recentNotices] = await Promise.all([
+        linkedEmployee.branch_id
+          ? db.queryOne<{
+              id: string;
+              name: string;
+              latitude: number | null;
+              longitude: number | null;
+              geofence_radius_meters: number | null;
+              geofence_enabled: number;
+            }>(
+              'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE id = $1 AND organization_id = $2',
+              [linkedEmployee.branch_id, orgId],
+            )
+          : db.queryOne<{
+              id: string;
+              name: string;
+              latitude: number | null;
+              longitude: number | null;
+              geofence_radius_meters: number | null;
+              geofence_enabled: number;
+            }>(
+              'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1',
+              [orgId],
+            ),
+        db.queryOne(
+          'SELECT * FROM employee_attendance WHERE organization_id = $1 AND employee_id = $2 AND attendance_date = $3',
+          [orgId, linkedEmployee.id, todayDate],
+        ),
+        db.query<{ status: string }>(
+          `SELECT status FROM employee_attendance
+           WHERE organization_id = $1 AND employee_id = $2 AND substr(attendance_date, 1, 7) = $3`,
+          [orgId, linkedEmployee.id, monthPrefix],
+        ),
+        db.queryOne(
+          `SELECT pi.net_pay, pi.gross_pay, pr.month, pr.year, pr.status AS run_status
+           FROM payroll_items pi
+           JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
+           WHERE pi.employee_id = $1 AND pi.organization_id = $2
+           ORDER BY pr.year DESC, pr.month DESC LIMIT 1`,
+          [linkedEmployee.id, orgId],
+        ),
+        db.query(
+          `SELECT id, title, event_type, start_date, end_date, is_holiday
+           FROM academic_calendar_events
+           WHERE organization_id = $1 AND end_date >= $2
+           ORDER BY start_date ASC LIMIT 5`,
+          [orgId, todayDate],
+        ),
+        db.query(
+          `SELECT id, title, body, audience, created_at
+           FROM notices
+           WHERE organization_id = $1 AND audience IN ('all', 'employees')
+           ORDER BY created_at DESC LIMIT 3`,
+          [orgId],
+        ),
+      ]);
+
+      let presentDays = 0;
+      let absentDays = 0;
+      let halfDays = 0;
+      let leaveDays = 0;
+      for (const r of monthAttRows) {
+        if (r.status === 'present') presentDays++;
+        else if (r.status === 'absent') absentDays++;
+        else if (r.status === 'half_day') halfDays++;
+        else if (r.status === 'on_leave') leaveDays++;
+      }
+      const marked = presentDays + absentDays + halfDays + leaveDays;
+      const pct = marked > 0 ? Math.round(((presentDays + halfDays * 0.5) / marked) * 1000) / 10 : 0;
+
+      myWorkspace = {
+        employee: {
+          id: linkedEmployee.id,
+          employeeCode: linkedEmployee.employee_code,
+          fullName: `${linkedEmployee.first_name} ${linkedEmployee.last_name}`.trim(),
+          designation: linkedEmployee.designation,
+          department: linkedEmployee.department,
+          branchId: branch?.id ?? linkedEmployee.branch_id,
+          branchName: branch?.name ?? null,
+          geofenceExempt: Number(linkedEmployee.geofence_exempt) === 1,
+        },
+        geofence: branch
+          ? {
+              enabled: Number(branch.geofence_enabled) === 1,
+              latitude: branch.latitude,
+              longitude: branch.longitude,
+              radiusMeters: branch.geofence_radius_meters || 150,
+            }
+          : null,
+        todayAttendance: todayAtt ?? null,
+        monthSummary: {
+          month: monthPrefix,
+          presentDays,
+          absentDays,
+          halfDays,
+          leaveDays,
+          percentage: pct,
+        },
+        latestPayslip: latestPayslip ?? null,
+        upcomingEvents,
+        recentNotices,
+      };
+    }
+
+    const scopeCtx = await getUserTeachingScopes(db, orgId, user.id, user.role);
+
     res.json({
       visibility: {
         students: canStudents,
@@ -130,6 +259,9 @@ dashboardRouter.get(
           : null,
       },
       admissionFunnel: inquiries,
+      myWorkspace,
+      isClassScoped: scopeCtx.isScoped,
+      teachingScopes: scopeCtx.scopes,
     });
   }),
 );

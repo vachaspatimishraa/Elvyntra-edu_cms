@@ -18,6 +18,13 @@ class AppConfig {
     defaultValue: '',
   );
 
+  static const String appMode = String.fromEnvironment(
+    'APP_MODE',
+    defaultValue: 'all',
+  );
+
+  static bool get isStudentAppMode => appMode.trim().toLowerCase() == 'student';
+
   static String get baseAppName =>
       overrideAppTitle.isNotEmpty ? overrideAppTitle : BrandConfig.appName;
 

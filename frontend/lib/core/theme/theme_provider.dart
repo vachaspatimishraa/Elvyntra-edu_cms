@@ -12,7 +12,7 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
   ThemeMode build() {
     _loadSaved();
-    return ThemeMode.light;
+    return ThemeMode.system;
   }
 
   Future<void> _loadSaved() async {
@@ -23,14 +23,19 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
         state = ThemeMode.dark;
       } else if (raw == 'light' && state != ThemeMode.light) {
         state = ThemeMode.light;
+      } else if (raw == 'system' && state != ThemeMode.system) {
+        state = ThemeMode.system;
       }
     } catch (_) {
-      // Ignore storage read failures and retain default light mode.
+      // Ignore storage read failures and retain default system mode.
     }
   }
 
   Future<void> toggle() async {
-    final next = state == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    final currentlyDark = state == ThemeMode.dark ||
+        (state == ThemeMode.system &&
+            WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
+    final next = currentlyDark ? ThemeMode.light : ThemeMode.dark;
     await setMode(next);
   }
 
@@ -38,7 +43,7 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
     state = mode;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kThemeModeKey, mode == ThemeMode.dark ? 'dark' : 'light');
+      await prefs.setString(_kThemeModeKey, mode.name);
     } catch (_) {
       // Non-fatal in headless/ephemeral test environments.
     }
@@ -51,8 +56,7 @@ class ThemeToggleButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(themeModeProvider);
-    final isDark = mode == ThemeMode.dark;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return IconButton(
       key: const Key('theme_toggle_button'),
       tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',

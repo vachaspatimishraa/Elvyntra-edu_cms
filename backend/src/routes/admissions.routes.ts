@@ -8,7 +8,8 @@ import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
-import { assertOrgScoped, nextSequenceNo, programDisplaySql } from '../utils/validation.js';
+import { assertOrgScoped, nextSequenceNo, nextStudentAdmissionNo, programDisplaySql } from '../utils/validation.js';
+import { triggerAdmissionCalendarWhatsapp } from '../utils/whatsapp.js';
 
 export const admissionsRouter = Router();
 admissionsRouter.use(requireAuth, requireTenant);
@@ -561,7 +562,7 @@ admissionsRouter.post(
       const lastName = nameParts.slice(1).join(' ') || '-';
 
       const studentId = uuidv4();
-      const admissionNo = await nextSequenceNo(db, 'students', 'admission_no', req.tenantId!, 'ADM');
+      const admissionNo = await nextStudentAdmissionNo(db, req.tenantId!);
       const admissionDate = data.admissionDate || new Date().toISOString().slice(0, 10);
 
       await db.run(
@@ -665,6 +666,29 @@ admissionsRouter.post(
       };
     });
 
-    res.status(201).json(result);
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const stuRow = result.student as {
+      id: string;
+      first_name: string;
+      last_name: string;
+      admission_no: string;
+      phone: string | null;
+      session_id: string | null;
+    } | null;
+    let calendarWhatsapp: unknown = null;
+    if (stuRow) {
+      calendarWhatsapp = await triggerAdmissionCalendarWhatsapp({
+        organizationId: req.tenantId!,
+        studentId: stuRow.id,
+        studentName: `${stuRow.first_name} ${stuRow.last_name}`.trim(),
+        admissionNo: stuRow.admission_no,
+        phone: stuRow.phone,
+        sessionId: stuRow.session_id,
+        sentBy: req.user!.id,
+        baseUrl,
+      }).catch(() => null);
+    }
+
+    res.status(201).json({ ...result, calendarWhatsapp });
   }),
 );

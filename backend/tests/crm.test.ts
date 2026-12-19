@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { runMigrations } from '../src/db/migrate.js';
 import { ensureDefaultAdminAccount, seedDatabase } from '../src/db/seed.js';
 import { assertProductionConfig } from '../src/config/env.js';
 import { setMailSenderForTesting, type OtpMailPayload } from '../src/utils/mailer.js';
+import { setWhatsappSenderForTesting, type WhatsappDeliveryRequest } from '../src/utils/whatsapp.js';
 
 describe('Elvyntra EduCRM Backend API', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elvyntra-educrm-test-'));
@@ -1634,5 +1636,834 @@ describe('Elvyntra EduCRM Backend API', () => {
     } finally {
       setMailSenderForTesting(null);
     }
+  });
+
+  it('enforces branch GPS geofencing, self-attendance workspace, and personal tracker', async () => {
+    // Enable geofencing on SPS main branch (28.6139, 77.2090, radius 150m)
+    const branchesRes = await request(app)
+      .get('/api/v1/organizations/branches')
+      .set('Authorization', `Bearer ${spsAdminToken}`);
+    expect(branchesRes.status).toBe(200);
+    const branchId = branchesRes.body.items[0].id as string;
+
+    const geoCfgRes = await request(app)
+      .patch(`/api/v1/organizations/branches/${branchId}/geofence`)
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ latitude: 28.6139, longitude: 77.209, geofenceRadiusMeters: 150, geofenceEnabled: true });
+    expect(geoCfgRes.status).toBe(200);
+    expect(Number(geoCfgRes.body.item.geofence_enabled)).toBe(1);
+
+    // Outside radius (~2km away) is rejected
+    const outsideRes = await request(app)
+      .post('/api/v1/attendance/employees/check-in-out')
+      .set('Authorization', `Bearer ${spsTeacherToken}`)
+      .send({ action: 'check_in', lat: 28.635, lng: 77.225 });
+    expect(outsideRes.status).toBe(403);
+    expect(outsideRes.body.error.code).toBe('GEOFENCE_OUTSIDE_RADIUS');
+
+    // Mock GPS flagged on Android is rejected
+    const mockRes = await request(app)
+      .post('/api/v1/attendance/employees/check-in-out')
+      .set('Authorization', `Bearer ${spsTeacherToken}`)
+      .send({ action: 'check_in', lat: 28.6139, lng: 77.209, isMocked: true });
+    expect(mockRes.status).toBe(403);
+    expect(mockRes.body.error.code).toBe('MOCK_GPS_DETECTED');
+
+    // Inside radius succeeds and records coordinates + distance
+    const insideRes = await request(app)
+      .post('/api/v1/attendance/employees/check-in-out')
+      .set('Authorization', `Bearer ${spsTeacherToken}`)
+      .send({ action: 'check_in', lat: 28.6142, lng: 77.2091 });
+    expect(insideRes.status).toBe(200);
+    expect(insideRes.body.geofence.status).toBe('inside');
+    expect(insideRes.body.item.geofence_status).toBe('inside');
+
+    // Employee Workspace & Personal Attendance Tracker work for linked teacher
+    const [dashRes, myAttRes] = await Promise.all([
+      request(app).get('/api/v1/dashboard/summary').set('Authorization', `Bearer ${spsTeacherToken}`),
+      request(app).get('/api/v1/attendance/employees/my').set('Authorization', `Bearer ${spsTeacherToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.myWorkspace?.employee?.id).toBeTruthy();
+    expect(myAttRes.status).toBe(200);
+    expect(myAttRes.body.linked).toBe(true);
+    expect(myAttRes.body.summary.present).toBeGreaterThanOrEqual(1);
+
+    // Disable geofence cleanly so other suite runs aren't affected
+    await request(app)
+      .patch(`/api/v1/organizations/branches/${branchId}/geofence`)
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ latitude: 28.6139, longitude: 77.209, geofenceRadiusMeters: 150, geofenceEnabled: false });
+  });
+
+  it('supports BYO WhatsApp config, Academic Calendar PDF on admission, monthly grid, classwork, promotion, student portal isolation & signed webhooks', async () => {
+    const sentWa: WhatsappDeliveryRequest[] = [];
+    setWhatsappSenderForTesting(async (req) => {
+      sentWa.push(req);
+      return { ok: true, providerMessageId: `wa-test-${sentWa.length}` };
+    });
+
+    try {
+      // 1. Configure BYO WhatsApp & Payment/UPI on SPS as org_admin
+      const waSave = await request(app)
+        .put('/api/v1/organizations/whatsapp-config')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          provider: 'meta_cloud',
+          phoneNumberId: '1234567890',
+          apiToken: 'meta-secret-token-xyz',
+          senderNumber: '+919900112233',
+          enabled: true,
+          notifyAbsent: true,
+          notifyFeeDue: true,
+          notifyAdmission: true,
+        });
+      expect(waSave.status).toBe(200);
+
+      const paySave = await request(app)
+        .put('/api/v1/organizations/payment-config')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          upiId: 'school@okaxis',
+          upiPayeeName: 'Springfield Public School',
+          provider: 'upi_intent',
+          webhookSecret: 'whsec_test_springfield',
+          publicPortalEnabled: true,
+        });
+      expect(paySave.status).toBe(200);
+
+      // 2. Create Academic Calendar events & download PDF
+      const holRes = await request(app)
+        .post('/api/v1/academics/calendar')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          title: 'Christmas Holiday',
+          eventType: 'holiday',
+          startDate: '2026-12-25',
+          endDate: '2026-12-25',
+          isHoliday: true,
+        });
+      expect(holRes.status).toBe(201);
+
+      const examCalRes = await request(app)
+        .post('/api/v1/academics/calendar')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          title: 'PT-2 Assessment',
+          eventType: 'pt2',
+          startDate: '2026-12-10',
+          endDate: '2026-12-12',
+        });
+      expect(examCalRes.status).toBe(201);
+
+      const pdfRes = await request(app)
+        .get('/api/v1/academics/calendar/pdf')
+        .set('Authorization', `Bearer ${spsAdminToken}`);
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers['content-type']).toContain('application/pdf');
+      expect(Buffer.from(pdfRes.body).toString('utf8', 0, 4)).toBe('%PDF');
+
+      // 3. Create program/cohort/student -> triggers automatic WhatsApp Academic Calendar PDF
+      const progRes = await request(app)
+        .post('/api/v1/academics/programs')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ name: 'Class 11 Science', programKind: 'school_class' });
+      expect(progRes.status).toBe(201);
+      const prog11Id = progRes.body.item.id as string;
+
+      const prog12Res = await request(app)
+        .post('/api/v1/academics/programs')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ name: 'Class 12 Science', programKind: 'school_class' });
+      expect(prog12Res.status).toBe(201);
+      const prog12Id = prog12Res.body.item.id as string;
+
+      const s1Res = await request(app)
+        .post('/api/v1/students')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          programId: prog11Id,
+          admissionNo: '2026-101',
+          rollNo: '11',
+          firstName: 'Lucky',
+          lastName: 'Sharma',
+          dob: '2009-05-14',
+          phone: '9876543210',
+          guardianName: 'Rajesh Sharma',
+          guardianPhone: '9876543210',
+        });
+      expect(s1Res.status).toBe(201);
+      const luckyId = s1Res.body.item.id as string;
+      expect(sentWa.some((m) => m.eventType === 'admission_welcome_calendar' && m.mediaUrl?.includes('/calendar-pdf/'))).toBe(true);
+
+      const s2Res = await request(app)
+        .post('/api/v1/students')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          programId: prog11Id,
+          admissionNo: '2026-102',
+          rollNo: '12',
+          firstName: 'Shubham',
+          lastName: 'Verma',
+          phone: '9876500001',
+        });
+      expect(s2Res.status).toBe(201);
+      const shubhamId = s2Res.body.item.id as string;
+
+      // 4. Monthly Student Attendance Register Grid & Interactive Cell Update
+      const cellRes = await request(app)
+        .post('/api/v1/attendance/students/cell')
+        .set('Authorization', `Bearer ${spsTeacherToken}`)
+        .send({ studentId: luckyId, date: '2026-12-19', status: 'absent' });
+      expect(cellRes.status).toBe(200);
+      expect(cellRes.body.item.status).toBe('absent');
+
+      const regRes = await request(app)
+        .get(`/api/v1/attendance/students/monthly-register?month=12&year=2026&programId=${prog11Id}`)
+        .set('Authorization', `Bearer ${spsTeacherToken}`);
+      expect(regRes.status).toBe(200);
+      expect(regRes.body.daysInMonth).toBe(31);
+      expect(regRes.body.days.find((d: { day: number }) => d.day === 25)?.isHoliday).toBe(true);
+      const luckyRow = regRes.body.students.find((s: { id: string }) => s.id === luckyId);
+      expect(luckyRow.days['19']).toBe('absent');
+
+      // Absentee WhatsApp alert on Holiday skips; on 2026-12-19 sends once and deduplicates repeat
+      await request(app)
+        .post('/api/v1/attendance/students/cell')
+        .set('Authorization', `Bearer ${spsTeacherToken}`)
+        .send({ studentId: luckyId, date: '2026-12-25', status: 'absent' });
+      const holAlert = await request(app)
+        .post('/api/v1/attendance/students/absentee-alerts')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ date: '2026-12-25', programId: prog11Id });
+      expect(holAlert.status).toBe(200);
+      expect(holAlert.body.skippedHoliday).toBe('Christmas Holiday');
+
+      const dayAlert = await request(app)
+        .post('/api/v1/attendance/students/absentee-alerts')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ date: '2026-12-19', programId: prog11Id });
+      expect(dayAlert.status).toBe(200);
+      expect(dayAlert.body.sentCount).toBe(1);
+
+      const repeatAlert = await request(app)
+        .post('/api/v1/attendance/students/absentee-alerts')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ date: '2026-12-19', programId: prog11Id });
+      expect(repeatAlert.body.sentCount).toBe(0);
+
+      // 5. Teacher posts Homework & Notes
+      const hwRes = await request(app)
+        .post('/api/v1/academics/classwork')
+        .set('Authorization', `Bearer ${spsTeacherToken}`)
+        .send({
+          programId: prog11Id,
+          resourceType: 'homework',
+          title: 'Quadratic Equations Exercise 4.2',
+          description: 'Solve Q1-Q10 in notebook',
+          dueDate: '2026-12-21',
+          notifyWhatsapp: true,
+        });
+      expect(hwRes.status).toBe(201);
+      const hwId = hwRes.body.item.id as string;
+      expect(hwRes.body.whatsappSent).toBeGreaterThanOrEqual(1);
+
+      // 6. Provision Student Login ID, authenticate with Student ID, and enforce strict Student Portal isolation
+      const stuAccRes = await request(app)
+        .post(`/api/v1/students/${luckyId}/portal-account`)
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({});
+      expect(stuAccRes.status).toBe(201);
+      const { loginId, temporaryPassword } = stuAccRes.body;
+
+      const stuLogin = await request(app)
+        .post('/api/v1/auth/login')
+        .send({ identifier: loginId, password: temporaryPassword });
+      expect(stuLogin.status).toBe(200);
+      expect(stuLogin.body.user.role).toBe('student');
+      expect(stuLogin.body.studentProfile?.id).toBe(luckyId);
+      const stuToken = stuLogin.body.token as string;
+
+      // Isolation checks: student CANNOT hit admin/staff endpoints
+      const deniedDirectory = await request(app).get('/api/v1/students').set('Authorization', `Bearer ${stuToken}`);
+      expect(deniedDirectory.status).toBe(403);
+      const deniedEmp = await request(app).get('/api/v1/attendance/employees/my').set('Authorization', `Bearer ${stuToken}`);
+      expect(deniedEmp.status).toBe(403);
+
+      // Student Portal endpoints work and return own data only
+      const [spMe, spHw, spCal, spAtt, spTt, spFees, spExams, spNotices] = await Promise.all([
+        request(app).get('/api/v1/student-portal/me').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/classwork').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/calendar').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/attendance').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/timetable').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/fees').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/exams').set('Authorization', `Bearer ${stuToken}`),
+        request(app).get('/api/v1/student-portal/notices').set('Authorization', `Bearer ${stuToken}`),
+      ]);
+      expect(spMe.status).toBe(200);
+      expect(spAtt.status).toBe(200);
+      expect(spTt.status).toBe(200);
+      expect(spFees.status).toBe(200);
+      expect(spExams.status).toBe(200);
+      expect(spNotices.status).toBe(200);
+      expect(spMe.body.student.id).toBe(luckyId);
+      expect(spHw.body.items.some((x: { id: string }) => x.id === hwId)).toBe(true);
+      expect(spCal.body.items.length).toBeGreaterThanOrEqual(2);
+
+      const markDone = await request(app)
+        .post(`/api/v1/student-portal/classwork/${hwId}/complete`)
+        .set('Authorization', `Bearer ${stuToken}`)
+        .send({ completed: true });
+      expect(markDone.status).toBe(200);
+      expect(markDone.body.completed).toBe(true);
+
+      // 7. Selective Class/Session Promotion (promote Lucky to Class 12, retain Shubham)
+      const sesRes = await request(app)
+        .post('/api/v1/organizations/sessions')
+        .set('Authorization', `Bearer ${superToken}`)
+        .set('X-Organization-Id', progRes.body.item.organization_id as string)
+        .send({ name: '2027-2028', startDate: '2027-04-01', endDate: '2028-03-31', isActive: false });
+      expect(sesRes.status).toBe(201);
+      const nextSessionId = sesRes.body.item.id as string;
+
+      const promoteRes = await request(app)
+        .post('/api/v1/students/promote')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          studentIds: [luckyId],
+          fromProgramId: prog11Id,
+          toProgramId: prog12Id,
+          toSessionId: nextSessionId,
+          unselectedAction: 'retained',
+        });
+      expect(promoteRes.status).toBe(201);
+      expect(promoteRes.body.promotedCount).toBe(1);
+      expect(promoteRes.body.retainedCount).toBe(1);
+
+      const shubhamAfter = await request(app)
+        .get(`/api/v1/students/${shubhamId}`)
+        .set('Authorization', `Bearer ${spsAdminToken}`);
+      expect(shubhamAfter.body.student.program_id).toBe(prog11Id);
+
+      // 8. Public Portal HTML, Online Admission Inquiry, Results Privacy & Signed Payment Webhook
+      const portalHtml = await request(app).get('/portal/SPS');
+      expect(portalHtml.status).toBe(200);
+      expect(portalHtml.text).toContain('Online Admission Inquiry');
+
+      const pubAdm = await request(app)
+        .post('/api/v1/public/SPS/admissions')
+        .send({ applicantName: 'Aarav Tiwari', phone: '9988776655', targetProgramId: prog11Id });
+      expect(pubAdm.status).toBe(201);
+      expect(pubAdm.body.submitted).toBe(true);
+
+      // Exam marks + public result DOB privacy check
+      const examRes = await request(app)
+        .post('/api/v1/exams')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({
+          name: 'Annual Exam 2026',
+          examType: 'annual',
+          sessionId: nextSessionId,
+          programId: prog12Id,
+          startDate: '2026-12-01',
+          endDate: '2026-12-10',
+        });
+      expect(examRes.status).toBe(201);
+      const examId = examRes.body.item.id as string;
+
+      const subRes = await request(app)
+        .post('/api/v1/academics/subjects')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ programId: prog12Id, name: 'Physics', code: 'PHY12' });
+      expect(subRes.status).toBe(201);
+      const subId = subRes.body.item.id as string;
+
+      const marksRes = await request(app)
+        .post(`/api/v1/exams/${examId}/marks`)
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ entries: [{ studentId: luckyId, subjectId: subId, marksObtained: 94, maxMarks: 100, passingMarks: 33 }] });
+      expect(marksRes.status).toBe(201);
+
+      const wrongDob = await request(app).get('/api/v1/public/SPS/results?rollNo=11&dob=2000-01-01');
+      expect(wrongDob.status).toBe(404);
+      const rightDob = await request(app).get('/api/v1/public/SPS/results?rollNo=11&dob=2009-05-14');
+      expect(rightDob.status).toBe(200);
+      expect(rightDob.body.marks[0].marks_obtained).toBe(94);
+
+      // Invoice + signed payment webhook + replay guard
+      const invRes = await request(app)
+        .post('/api/v1/fees/invoices')
+        .set('Authorization', `Bearer ${spsAdminToken}`)
+        .send({ studentId: luckyId, title: 'Term 2 Tuition', dueDate: '2026-12-30', totalAmount: 2500 });
+      expect(invRes.status).toBe(201);
+      const invNo = invRes.body.item.invoice_no as string;
+      const orgId = invRes.body.item.organization_id as string;
+
+      const whPayload = JSON.stringify({
+        externalPaymentId: 'pay_test_9911',
+        invoiceNo: invNo,
+        amountPaid: 2500,
+        paymentMode: 'upi',
+      });
+      const sig = crypto.createHmac('sha256', 'whsec_test_springfield').update(whPayload).digest('hex');
+
+      const badWh = await request(app)
+        .post(`/api/v1/public/webhooks/payment/${orgId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-webhook-signature', 'invalid-sig')
+        .send(whPayload);
+      expect(badWh.status).toBe(403);
+
+      const okWh = await request(app)
+        .post(`/api/v1/public/webhooks/payment/${orgId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-webhook-signature', sig)
+        .send(whPayload);
+      expect(okWh.status).toBe(200);
+      expect(okWh.body.duplicate).toBe(false);
+
+      const replayWh = await request(app)
+        .post(`/api/v1/public/webhooks/payment/${orgId}`)
+        .set('Content-Type', 'application/json')
+        .set('x-webhook-signature', sig)
+        .send(whPayload);
+      expect(replayWh.status).toBe(200);
+      expect(replayWh.body.duplicate).toBe(true);
+    } finally {
+      setWhatsappSenderForTesting(null);
+    }
+  });
+
+  it('auto-generates unique <orgCode><year><seq4> student IDs, sets one common class password, and lets students reset password', async () => {
+    const curYear = new Date().getFullYear();
+    const progRes = await request(app)
+      .post('/api/v1/academics/programs')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ name: 'Class 8 Alpha', programKind: 'school_class' });
+    expect(progRes.status).toBe(201);
+    const progId = progRes.body.item.id as string;
+
+    const stA = await request(app)
+      .post('/api/v1/students')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: progId, firstName: 'Aarav', lastName: 'Joshi', phone: '9811000011' });
+    expect(stA.status).toBe(201);
+    const idA = stA.body.item.admission_no as string;
+
+    const stB = await request(app)
+      .post('/api/v1/students')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: progId, firstName: 'Diya', lastName: 'Kapoor', phone: '9811000012' });
+    expect(stB.status).toBe(201);
+    const idB = stB.body.item.admission_no as string;
+
+    expect(idA).toMatch(new RegExp(`^sps${curYear}\\d{4}$`));
+    expect(idB).toMatch(new RegExp(`^sps${curYear}\\d{4}$`));
+    expect(idA).not.toBe(idB);
+
+    const bulkRes = await request(app)
+      .post('/api/v1/students/bulk-portal-accounts')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: progId, commonPassword: 'Class8Common@2026', resetExisting: true });
+    expect(bulkRes.status).toBe(201);
+    expect(bulkRes.body.commonPassword).toBe('Class8Common@2026');
+    expect(bulkRes.body.createdCount).toBe(2);
+    expect(bulkRes.body.credentials.every((c: { password: string }) => c.password === 'Class8Common@2026')).toBe(true);
+
+    // Student signs in with auto-generated ID + common class password
+    const loginRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ identifier: idA, password: 'Class8Common@2026' });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.role).toBe('student');
+    expect(loginRes.body.user.mustChangePassword).toBe(true);
+    const tokA = loginRes.body.token as string;
+
+    // Student resets to personal password
+    const resetRes = await request(app)
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${tokA}`)
+      .send({ currentPassword: 'Class8Common@2026', newPassword: 'MyPersonal@991' });
+    expect(resetRes.status).toBe(200);
+
+    const newLoginRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ identifier: idA, password: 'MyPersonal@991' });
+    expect(newLoginRes.status).toBe(200);
+    expect(newLoginRes.body.user.mustChangePassword).toBe(false);
+  });
+
+  it('enforces class-wise & subject-wise teaching scopes for Class Teachers and Subject Teachers', async () => {
+    const class12Res = await request(app)
+      .post('/api/v1/academics/programs')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ name: 'Class 12 ScopeTest', programKind: 'school_class' });
+    expect(class12Res.status).toBe(201);
+    const class12Id = class12Res.body.item.id as string;
+
+    const class9Res = await request(app)
+      .post('/api/v1/academics/programs')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ name: 'Class 9 ScopeTest', programKind: 'school_class' });
+    expect(class9Res.status).toBe(201);
+    const class9Id = class9Res.body.item.id as string;
+
+    const engRes = await request(app)
+      .post('/api/v1/academics/subjects')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: class9Id, name: 'English ScopeTest', code: 'ENG9-ST' });
+    expect(engRes.status).toBe(201);
+    const engId = engRes.body.item.id as string;
+
+    const hinRes = await request(app)
+      .post('/api/v1/academics/subjects')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: class9Id, name: 'Hindi ScopeTest', code: 'HIN9-ST' });
+    expect(hinRes.status).toBe(201);
+    const hinId = hinRes.body.item.id as string;
+
+    const mathRes = await request(app)
+      .post('/api/v1/academics/subjects')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: class9Id, name: 'Math ScopeTest', code: 'MTH9-ST' });
+    expect(mathRes.status).toBe(201);
+    const mathId = mathRes.body.item.id as string;
+
+    const stu12 = await request(app)
+      .post('/api/v1/students')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: class12Id, firstName: 'Rohan', lastName: 'Twelve', phone: '9822000001' });
+    expect(stu12.status).toBe(201);
+    const stu12Id = stu12.body.item.id as string;
+
+    const stu9 = await request(app)
+      .post('/api/v1/students')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: class9Id, firstName: 'Meera', lastName: 'Nine', phone: '9822000002' });
+    expect(stu9.status).toBe(201);
+    const stu9Id = stu9.body.item.id as string;
+
+    // 1. Class 12 Class Teacher
+    const ctCreate = await request(app)
+      .post('/api/v1/organizations/users')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({
+        fullName: 'Class 12 Teacher',
+        email: 'ct12@sps.edu',
+        password: 'TeacherPass@123',
+        role: 'staff',
+        modules: ['academics', 'students', 'hr'],
+        permissions: [
+          'academics.view',
+          'classwork.view',
+          'classwork.manage',
+          'students.view',
+          'students.manage',
+          'attendance.students.view',
+          'attendance.students.mark',
+        ],
+        teachingScopes: [
+          {
+            programId: class12Id,
+            canManageStudents: true,
+            canMarkAttendance: true,
+            canPostNotes: true,
+          },
+        ],
+      });
+    expect(ctCreate.status).toBe(201);
+
+    const ctLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'ct12@sps.edu', password: 'TeacherPass@123' });
+    expect(ctLogin.status).toBe(200);
+    expect(ctLogin.body.isClassScoped).toBe(true);
+    expect(ctLogin.body.teachingScopes).toHaveLength(1);
+    const ctToken = ctLogin.body.token as string;
+
+    // Allowed: Class 12 students & attendance
+    const ctStudents = await request(app)
+      .get('/api/v1/students')
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(ctStudents.status).toBe(200);
+    const ctIds = (ctStudents.body.items as Array<{ id: string }>).map((s) => s.id);
+    expect(ctIds).toContain(stu12Id);
+    expect(ctIds).not.toContain(stu9Id);
+
+    const ctReg12 = await request(app)
+      .get(`/api/v1/attendance/students/monthly-register?month=12&year=2026&programId=${class12Id}`)
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(ctReg12.status).toBe(200);
+
+    // Forbidden: Class 9 students, Class 9 register, Class 9 cell
+    const ctClass9Students = await request(app)
+      .get(`/api/v1/students?programId=${class9Id}`)
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(ctClass9Students.status).toBe(403);
+
+    const ctReg9 = await request(app)
+      .get(`/api/v1/attendance/students/monthly-register?month=12&year=2026&programId=${class9Id}`)
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(ctReg9.status).toBe(403);
+
+    const ctCell9 = await request(app)
+      .post('/api/v1/attendance/students/cell')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ studentId: stu9Id, date: '2026-12-19', status: 'present' });
+    expect(ctCell9.status).toBe(403);
+
+    // 2. Subject Teacher (Class 9 English & Hindi only)
+    const stCreate = await request(app)
+      .post('/api/v1/organizations/users')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({
+        fullName: 'English & Hindi Teacher',
+        email: 'enghin@sps.edu',
+        password: 'TeacherPass@123',
+        role: 'staff',
+        modules: ['academics'],
+        permissions: ['academics.view', 'classwork.view', 'classwork.manage'],
+        teachingScopes: [
+          { programId: class9Id, subjectId: engId, canPostNotes: true },
+          { programId: class9Id, subjectId: hinId, canPostNotes: true },
+        ],
+      });
+    expect(stCreate.status).toBe(201);
+
+    const stLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'enghin@sps.edu', password: 'TeacherPass@123' });
+    expect(stLogin.status).toBe(200);
+    const stToken = stLogin.body.token as string;
+
+    // Allowed: Class 9 English & Hindi notes
+    const postEng = await request(app)
+      .post('/api/v1/academics/classwork')
+      .set('Authorization', `Bearer ${stToken}`)
+      .send({ programId: class9Id, subjectId: engId, resourceType: 'notes', title: 'Class 9 English Notes' });
+    expect(postEng.status).toBe(201);
+
+    const postHin = await request(app)
+      .post('/api/v1/academics/classwork')
+      .set('Authorization', `Bearer ${stToken}`)
+      .send({ programId: class9Id, subjectId: hinId, resourceType: 'notes', title: 'Class 9 Hindi Notes' });
+    expect(postHin.status).toBe(201);
+
+    // Forbidden: Class 9 Math (unassigned subject) and Class 12 (unassigned class)
+    const postMath = await request(app)
+      .post('/api/v1/academics/classwork')
+      .set('Authorization', `Bearer ${stToken}`)
+      .send({ programId: class9Id, subjectId: mathId, resourceType: 'notes', title: 'Unauthorized Math' });
+    expect(postMath.status).toBe(403);
+
+    const postClass12 = await request(app)
+      .post('/api/v1/academics/classwork')
+      .set('Authorization', `Bearer ${stToken}`)
+      .send({ programId: class12Id, resourceType: 'notes', title: 'Unauthorized Class 12' });
+    expect(postClass12.status).toBe(403);
+  });
+
+  it('enforces section-level Class Teacher isolation, blocks HR/Employee attendance, and scopes class calendar, subjects, exams & results', async () => {
+    const sessRes = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${spsAdminToken}`);
+    const sessionId = (sessRes.body.sessions as Array<{ id: string }>)[0].id;
+
+    const c12Res = await request(app)
+      .post('/api/v1/academics/programs')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ name: 'Class 12 Iso', programKind: 'school_class' });
+    expect(c12Res.status).toBe(201);
+    const c12Id = c12Res.body.item.id as string;
+
+    const c9Res = await request(app)
+      .post('/api/v1/academics/programs')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ name: 'Class 9 Iso', programKind: 'school_class' });
+    expect(c9Res.status).toBe(201);
+    const c9Id = c9Res.body.item.id as string;
+
+    const secARes = await request(app)
+      .post('/api/v1/academics/cohorts')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: c12Id, sessionId, name: 'Section A', cohortKind: 'section' });
+    expect(secARes.status).toBe(201);
+    const secAId = secARes.body.item.id as string;
+
+    const secBRes = await request(app)
+      .post('/api/v1/academics/cohorts')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: c12Id, sessionId, name: 'Section B', cohortKind: 'section' });
+    expect(secBRes.status).toBe(201);
+    const secBId = secBRes.body.item.id as string;
+
+    const stuA = await request(app)
+      .post('/api/v1/students')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: c12Id, cohortId: secAId, sessionId, firstName: 'SecA', lastName: 'Student', phone: '9833000001' });
+    expect(stuA.status).toBe(201);
+    const stuAId = stuA.body.item.id as string;
+
+    const stuB = await request(app)
+      .post('/api/v1/students')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ programId: c12Id, cohortId: secBId, sessionId, firstName: 'SecB', lastName: 'Student', phone: '9833000002' });
+    expect(stuB.status).toBe(201);
+    const stuBId = stuB.body.item.id as string;
+
+    // Create Class 12 Section A Class Teacher (no employee attendance, no leaves, no payroll)
+    const ctCreate = await request(app)
+      .post('/api/v1/organizations/users')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({
+        fullName: 'Class 12-A Teacher',
+        email: 'ct12a@sps.edu',
+        password: 'TeacherPass@123',
+        role: 'staff',
+        modules: ['academics', 'students', 'exams', 'hr'],
+        permissions: [
+          'academics.view',
+          'academics.manage',
+          'calendar.view',
+          'calendar.manage',
+          'classwork.view',
+          'classwork.manage',
+          'exams.view',
+          'exams.manage',
+          'admit_cards.manage',
+          'students.view',
+          'students.manage',
+          'attendance.students.view',
+          'attendance.students.mark',
+        ],
+        teachingScopes: [
+          {
+            programId: c12Id,
+            cohortId: secAId,
+            canManageStudents: true,
+            canMarkAttendance: true,
+            canPostNotes: true,
+          },
+        ],
+      });
+    expect(ctCreate.status).toBe(201);
+
+    const loginRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ identifier: 'ct12a@sps.edu', password: 'TeacherPass@123' });
+    expect(loginRes.status).toBe(200);
+    const ctToken = loginRes.body.token as string;
+
+    // Section isolation: sees Section A student, NOT Section B student
+    const listStudents = await request(app)
+      .get('/api/v1/students')
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(listStudents.status).toBe(200);
+    const listedIds = (listStudents.body.items as Array<{ id: string }>).map((s) => s.id);
+    expect(listedIds).toContain(stuAId);
+    expect(listedIds).not.toContain(stuBId);
+
+    // Blocked from Employee Attendance & Payroll/Leaves
+    const empAtt = await request(app)
+      .get('/api/v1/attendance/employees?date=2026-12-19')
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(empAtt.status).toBe(403);
+
+    const payrollRes = await request(app)
+      .get('/api/v1/hr/payroll/runs')
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(payrollRes.status).toBe(403);
+
+    // Allowed: Class 12 subject, Class 12 calendar event, Class 12 exam & result sheet
+    const addSub12 = await request(app)
+      .post('/api/v1/academics/subjects')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c12Id, cohortId: secAId, name: 'Physics 12A', code: 'PHY12A' });
+    expect(addSub12.status).toBe(201);
+
+    const addSub9 = await request(app)
+      .post('/api/v1/academics/subjects')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c9Id, name: 'Physics 9', code: 'PHY9' });
+    expect(addSub9.status).toBe(403);
+
+    const addCal12 = await request(app)
+      .post('/api/v1/academics/calendar')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c12Id, title: 'Class 12 Pre-Board Prep', eventType: 'other', startDate: '2026-12-22' });
+    expect(addCal12.status).toBe(201);
+
+    const addCal9 = await request(app)
+      .post('/api/v1/academics/calendar')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c9Id, title: 'Class 9 Event', eventType: 'other', startDate: '2026-12-22' });
+    expect(addCal9.status).toBe(403);
+
+    const addExam12 = await request(app)
+      .post('/api/v1/exams')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ sessionId, programId: c12Id, cohortId: secAId, name: 'Class 12 Pre-Board', examType: 'pre_board' });
+    expect(addExam12.status).toBe(201);
+
+    const addExam9 = await request(app)
+      .post('/api/v1/exams')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ sessionId, programId: c9Id, name: 'Class 9 Exam', examType: 'unit_test' });
+    expect(addExam9.status).toBe(403);
+
+    const postResult12 = await request(app)
+      .post('/api/v1/academics/classwork')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c12Id, cohortId: secAId, resourceType: 'result', title: 'Class 12-A Consolidated Result' });
+    expect(postResult12.status).toBe(201);
+
+    // Section-scoped calendar & month-wise attendance summary
+    const addCalSecA = await request(app)
+      .post('/api/v1/academics/calendar')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c12Id, cohortId: secAId, title: 'Section A Seminar', eventType: 'other', startDate: '2026-12-23' });
+    expect(addCalSecA.status).toBe(201);
+
+    const addCalSecB = await request(app)
+      .post('/api/v1/academics/calendar')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ programId: c12Id, cohortId: secBId, title: 'Section B Event', eventType: 'other', startDate: '2026-12-23' });
+    expect(addCalSecB.status).toBe(403);
+
+    const markCell = await request(app)
+      .post('/api/v1/attendance/students/cell')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ studentId: stuAId, date: '2026-12-19', status: 'present' });
+    expect(markCell.status).toBe(200);
+
+    const regRes = await request(app)
+      .get(`/api/v1/attendance/students/monthly-register?month=12&year=2026&programId=${c12Id}`)
+      .set('Authorization', `Bearer ${ctToken}`);
+    expect(regRes.status).toBe(200);
+    expect(regRes.body.monthSummary.totalStudents).toBe(1);
+    expect(regRes.body.monthSummary.workingDaysCount).toBeGreaterThanOrEqual(1);
+    expect(regRes.body.monthSummary.averageAttendancePercentage).toBe(100);
+
+    // Broadcast by Admin (all students) & Class Teacher (scoped to Section A)
+    const adminBcast = await request(app)
+      .post('/api/v1/communications/notices')
+      .set('Authorization', `Bearer ${spsAdminToken}`)
+      .send({ title: 'Winter Break Notice', body: 'School closed next week.', audience: 'students', priority: 'important', isPinned: true });
+    expect(adminBcast.status).toBe(201);
+
+    const ctBcast = await request(app)
+      .post('/api/v1/communications/notices')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ title: '12-A Lab Schedule', body: 'Bring lab coat tomorrow.', priority: 'urgent' });
+    expect(ctBcast.status).toBe(201);
+    expect(ctBcast.body.item.audience).toBe('cohort');
+    expect(ctBcast.body.item.target_cohort_id).toBe(secAId);
+
+    const ctBcastForbidden = await request(app)
+      .post('/api/v1/communications/notices')
+      .set('Authorization', `Bearer ${ctToken}`)
+      .send({ title: '9th Notice', body: 'Unauthorized', targetCohortId: secBId });
+    expect(ctBcastForbidden.status).toBe(403);
   });
 });

@@ -85,6 +85,62 @@ export async function nextSequenceNo(
   return candidateCode;
 }
 
+/**
+ * Generates a unique, non-repeating school-prefixed Student Admission ID
+ * formatted as `<orgCode><year><4-digit-seq>` (e.g. `lps20260001`).
+ */
+export async function nextStudentAdmissionNo(db: DbClient, organizationId: string): Promise<string> {
+  const org = await db.queryOne<{ code: string }>('SELECT code FROM organizations WHERE id = $1', [organizationId]);
+  const rawCode = (org?.code || 'stu').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const prefix = rawCode || 'stu';
+  const year = new Date().getFullYear();
+  const basePrefix = `${prefix}${year}`;
+  const scopeKey = `students:id:${prefix}:${year}`;
+
+  const existingCounter = await db.queryOne<{ last_seq: number }>(
+    'SELECT last_seq FROM sequence_counters WHERE organization_id = $1 AND scope_key = $2',
+    [organizationId, scopeKey],
+  );
+
+  let maxSeq = existingCounter?.last_seq ?? 0;
+  if (!existingCounter) {
+    const rows = await db.query<{ admission_no: string }>(
+      'SELECT admission_no FROM students WHERE organization_id = $1 AND LOWER(admission_no) LIKE $2',
+      [organizationId, `${basePrefix}%`],
+    );
+    for (const r of rows) {
+      const suffix = String(r.admission_no || '').slice(basePrefix.length);
+      if (/^\d+$/.test(suffix)) {
+        const n = Number.parseInt(suffix, 10);
+        if (!Number.isNaN(n) && n > maxSeq) {
+          maxSeq = n;
+        }
+      }
+    }
+  }
+
+  let candidateSeq = maxSeq + 1;
+  let candidateId = `${basePrefix}${String(candidateSeq).padStart(4, '0')}`;
+  while (
+    await db.queryOne('SELECT 1 AS found FROM students WHERE organization_id = $1 AND LOWER(admission_no) = LOWER($2)', [
+      organizationId,
+      candidateId,
+    ])
+  ) {
+    candidateSeq += 1;
+    candidateId = `${basePrefix}${String(candidateSeq).padStart(4, '0')}`;
+  }
+
+  await db.run(
+    `INSERT INTO sequence_counters (organization_id, scope_key, last_seq)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (organization_id, scope_key) DO UPDATE SET last_seq = EXCLUDED.last_seq`,
+    [organizationId, scopeKey, candidateSeq],
+  );
+
+  return candidateId;
+}
+
 export function roundMoney(val: number): number {
   return Math.round(val * 100) / 100;
 }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/date_time_picker_fields.dart';
 import '../../shared/widgets/ui_kit.dart';
+import 'widgets/monthly_student_register_tab.dart';
 
 class AttendanceScreen extends ConsumerStatefulWidget {
   const AttendanceScreen({super.key});
@@ -55,8 +56,10 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
     super.initState();
     _date = _today;
     final user = ref.read(authProvider).user;
-    final initialTab = (user?.canViewEmployeeAttendance != true && user?.canViewStudentAttendance == true) ? 2 : 0;
-    _tabs = TabController(length: 4, vsync: this, initialIndex: initialTab);
+    final canViewEmp = user?.canViewEmployeeAttendance == true;
+    final canViewStu = user?.canViewStudentAttendance == true;
+    final tabCount = (canViewEmp && canViewStu) ? 5 : (canViewEmp ? 2 : 3);
+    _tabs = TabController(length: tabCount, vsync: this, initialIndex: 0);
     _loadAll();
   }
 
@@ -595,6 +598,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                                     final adjType = '${r['adjustment_type'] ?? 'regular'}';
                                     final adjReason = r['adjustment_reason']?.toString() ?? '';
                                     final rem = r['remarks']?.toString() ?? '';
+                                    final geoStatus = r['geofence_status']?.toString() ?? '';
+                                    final geoDist = r['check_in_distance_meters'];
                                     final isAdj = adjType == 'backdated' || adjType == 'advance';
                                     final isDark = Theme.of(context).brightness == Brightness.dark;
                                     return ResponsiveEntityCard(
@@ -617,6 +622,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                                         crossAxisAlignment: WrapCrossAlignment.center,
                                         children: [
                                           Text('${r['attendance_date']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                          if (geoStatus == 'verified' || geoStatus == 'exempt' || geoStatus == 'outside_rejected')
+                                            _geoBadge(geoStatus, geoDist),
                                           if (isAdj) _adjBadge(adjType),
                                         ],
                                       ),
@@ -634,6 +641,54 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _geoBadge(String geoStatus, dynamic distanceMeters) {
+    final isVerified = geoStatus == 'verified';
+    final isExempt = geoStatus == 'exempt';
+    final label = isVerified
+        ? 'GPS Verified${distanceMeters != null ? ' (${distanceMeters}m)' : ''}'
+        : isExempt
+            ? 'Geofence Exempt'
+            : geoStatus;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: isVerified
+            ? const Color(0xFFDCFCE7)
+            : isExempt
+                ? const Color(0xFFE0F2FE)
+                : const Color(0xFFFEE2E2),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isVerified ? Icons.gps_fixed : Icons.location_off_outlined,
+            size: 12,
+            color: isVerified
+                ? const Color(0xFF166534)
+                : isExempt
+                    ? const Color(0xFF075985)
+                    : const Color(0xFF991B1B),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: isVerified
+                  ? const Color(0xFF166534)
+                  : isExempt
+                      ? const Color(0xFF075985)
+                      : const Color(0xFF991B1B),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -687,8 +742,10 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SectionHeader(
-                title: 'Employee Attendance Register',
-                subtitle: 'Date: $_date • Daily register, backdated/advance adjustments with audit reason & monthly summary',
+                title: canViewEmp ? 'Employee Attendance Register' : 'Student Attendance Register',
+                subtitle: canViewEmp
+                    ? 'Date: $_date • Daily register, backdated/advance adjustments with audit reason & monthly summary'
+                    : 'Date: $_date • Excel-style monthly register, daily roll call & student summary',
                 actions: [
                   if (_date != _today)
                     OutlinedButton.icon(
@@ -771,7 +828,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                 ),
                 const SizedBox(height: 12),
               ],
-              if (!_loadingEmp)
+              if (canViewEmp && !_loadingEmp)
                 ResponsiveKpiGrid(
                   minTileWidth: 165,
                   maxColumns: 5,
@@ -783,83 +840,94 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                     KpiCard(title: 'Leave / Holiday', value: '$leaveHolidayCount', icon: Icons.event_busy_outlined, color: const Color(0xFF166534)),
                   ],
                 ),
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (_, constraints) {
-                  final w = constraints.maxWidth;
-                  return Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: AppResponsive.filterFieldWidth(w, preferred: 250, isSearch: true),
-                        child: TextField(
-                          controller: _searchCtrl,
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(
-                            hintText: 'Search employee, code, dept...',
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: _searchCtrl.text.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() {});
-                                    },
-                                  )
-                                : null,
-                            isDense: true,
+              if (canViewEmp) ...[
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (_, constraints) {
+                    final w = constraints.maxWidth;
+                    return Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: AppResponsive.filterFieldWidth(w, preferred: 250, isSearch: true),
+                          child: TextField(
+                            controller: _searchCtrl,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              hintText: 'Search employee, code, dept...',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: _searchCtrl.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        setState(() {});
+                                      },
+                                    )
+                                  : null,
+                              isDense: true,
+                            ),
                           ),
                         ),
-                      ),
-                      if (departments.isNotEmpty)
+                        if (departments.isNotEmpty)
+                          SizedBox(
+                            width: AppResponsive.filterFieldWidth(w, preferred: 185),
+                            child: DropdownButtonFormField<String?>(
+                              initialValue: departments.contains(_filterDept) ? _filterDept : null,
+                              isExpanded: true,
+                              isDense: true,
+                              decoration: const InputDecoration(labelText: 'Department'),
+                              items: [
+                                const DropdownMenuItem<String?>(value: null, child: Text('All')),
+                                ...departments.map((d) => DropdownMenuItem<String?>(
+                                      value: d,
+                                      child: Text(d, overflow: TextOverflow.ellipsis),
+                                    )),
+                              ],
+                              onChanged: (v) => setState(() => _filterDept = v),
+                            ),
+                          ),
                         SizedBox(
-                          width: AppResponsive.filterFieldWidth(w, preferred: 185),
+                          width: AppResponsive.filterFieldWidth(w, preferred: 180),
                           child: DropdownButtonFormField<String?>(
-                            initialValue: departments.contains(_filterDept) ? _filterDept : null,
+                            initialValue: _filterType,
                             isExpanded: true,
                             isDense: true,
-                            decoration: const InputDecoration(labelText: 'Department'),
-                            items: [
-                              const DropdownMenuItem<String?>(value: null, child: Text('All')),
-                              ...departments.map((d) => DropdownMenuItem<String?>(
-                                    value: d,
-                                    child: Text(d, overflow: TextOverflow.ellipsis),
-                                  )),
+                            decoration: const InputDecoration(labelText: 'Category'),
+                            items: const [
+                              DropdownMenuItem<String?>(value: null, child: Text('All')),
+                              DropdownMenuItem<String?>(value: 'teaching', child: Text('Teaching')),
+                              DropdownMenuItem<String?>(value: 'non_teaching', child: Text('Non-Teaching')),
                             ],
-                            onChanged: (v) => setState(() => _filterDept = v),
+                            onChanged: (v) => setState(() => _filterType = v),
                           ),
                         ),
-                      SizedBox(
-                        width: AppResponsive.filterFieldWidth(w, preferred: 180),
-                        child: DropdownButtonFormField<String?>(
-                          initialValue: _filterType,
-                          isExpanded: true,
-                          isDense: true,
-                          decoration: const InputDecoration(labelText: 'Category'),
-                          items: const [
-                            DropdownMenuItem<String?>(value: null, child: Text('All')),
-                            DropdownMenuItem<String?>(value: 'teaching', child: Text('Teaching')),
-                            DropdownMenuItem<String?>(value: 'non_teaching', child: Text('Non-Teaching')),
-                          ],
-                          onChanged: (v) => setState(() => _filterType = v),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
+                      ],
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 8),
               TabBar(
                 controller: _tabs,
                 isScrollable: true,
                 tabAlignment: TabAlignment.start,
-                tabs: const [
-                  Tab(text: 'Employee Daily'),
-                  Tab(text: 'Employee Summary'),
-                  Tab(text: 'Student Roll Call'),
-                  Tab(text: 'Student Summary'),
+                tabs: [
+                  if (canViewEmp) ...const [
+                    Tab(text: 'Employee Daily'),
+                    Tab(text: 'Employee Summary'),
+                  ],
+                  if (!canViewEmp && canViewStu) ...const [
+                    Tab(text: 'Monthly Register (Excel)'),
+                    Tab(text: 'Student Roll Call'),
+                    Tab(text: 'Student Summary'),
+                  ] else if (canViewStu) ...const [
+                    Tab(text: 'Student Roll Call'),
+                    Tab(text: 'Student Summary'),
+                    Tab(text: 'Monthly Grid'),
+                  ],
                 ],
               ),
               const SizedBox(height: 12),
@@ -870,6 +938,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
       body: TabBarView(
         controller: _tabs,
         children: [
+          if (canViewEmp) ...[
           // Tab 1: Daily Employee Register
           !canViewEmp
               ? const EmptyState(icon: Icons.lock_outline, message: 'Employee attendance requires attendance.employees.view permission.')
@@ -947,6 +1016,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text('${e['employee_name']} (${e['employee_code']})'),
+                        if (e['geofence_status'] == 'verified' || e['geofence_status'] == 'exempt')
+                          _geoBadge('${e['geofence_status']}', e['check_in_distance_meters']),
                         if (isAdjusted) _adjBadge(adjType),
                       ],
                     ),
@@ -1097,6 +1168,11 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                 }),
             ],
           ),
+          ],
+          if (!canViewEmp && canViewStu) ...[
+            MonthlyStudentRegisterTab(canMark: canMarkStu),
+          ],
+          if (canViewStu) ...[
           // Tab 3: Student Roll Call
           !canViewStu
               ? const EmptyState(icon: Icons.lock_outline, message: 'Student attendance requires attendance.students.view permission.')
@@ -1231,6 +1307,10 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> with Single
                             );
                           },
                         ),
+          // Tab 5: Monthly Student Attendance Grid (1..31 with weekday & holiday flags)
+          if (canViewEmp)
+            MonthlyStudentRegisterTab(canMark: canMarkStu),
+          ],
         ],
       ),
     );

@@ -55,6 +55,53 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
 
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS adjustment_type TEXT NOT NULL DEFAULT 'regular';
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS adjustment_reason TEXT;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS check_in_lat DOUBLE PRECISION;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS check_in_lng DOUBLE PRECISION;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS check_in_distance_meters DOUBLE PRECISION;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS check_out_lat DOUBLE PRECISION;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS check_out_lng DOUBLE PRECISION;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS check_out_distance_meters DOUBLE PRECISION;
+    ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS geofence_status TEXT DEFAULT 'not_checked';
+
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS public_portal_enabled INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS upi_id TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS upi_payee_name TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS payment_gateway_provider TEXT NOT NULL DEFAULT 'none';
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS payment_gateway_key TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS payment_gateway_secret TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS payment_webhook_secret TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_provider TEXT NOT NULL DEFAULT 'none';
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_api_url TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_api_token TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_phone_number_id TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_sender_number TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_enabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_notify_absent INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_notify_fee_due INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_notify_admission INTEGER NOT NULL DEFAULT 1;
+
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS geofence_radius_meters INTEGER NOT NULL DEFAULT 150;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS geofence_enabled INTEGER NOT NULL DEFAULT 0;
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS login_id TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('super_admin', 'org_admin', 'accountant', 'hr_manager', 'teacher', 'admissions_counselor', 'staff', 'student'));
+    ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_channel_check;
+    ALTER TABLE notifications ADD CONSTRAINT notifications_channel_check CHECK (channel IN ('in_app', 'sms_log', 'email_log', 'whatsapp'));
+
+    ALTER TABLE employees ADD COLUMN IF NOT EXISTS geofence_exempt INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE student_attendance ADD COLUMN IF NOT EXISTS alert_sent INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE student_attendance ALTER COLUMN session_id DROP NOT NULL;
+    ALTER TABLE student_attendance ALTER COLUMN cohort_id DROP NOT NULL;
+    ALTER TABLE student_attendance DROP CONSTRAINT IF EXISTS student_attendance_status_check;
+    ALTER TABLE student_attendance ADD CONSTRAINT student_attendance_status_check CHECK (status IN ('present', 'absent', 'late', 'half_day', 'leave', 'excused'));
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_org_login_id ON users(organization_id, LOWER(login_id)) WHERE login_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_students_user_id ON students(user_id) WHERE user_id IS NOT NULL;
 
     ALTER TABLE academic_programs ALTER COLUMN code DROP NOT NULL;
 

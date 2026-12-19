@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
 import 'widgets/student_dialogs.dart';
+import 'widgets/student_promotion_and_logins.dart';
 
 class StudentsScreen extends ConsumerStatefulWidget {
   const StudentsScreen({super.key});
@@ -96,7 +97,39 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                   title: 'Students & Documents',
                   subtitle: 'Manage student records, addresses, guardians, uploaded documents, fee ledgers & academic progress',
                   actions: [
-                    if (canManage)
+                    if (canManage) ...[
+                      OutlinedButton.icon(
+                        onPressed: () => StudentBulkTools.openPromoteStudentsDialog(
+                          context: context,
+                          ref: ref,
+                          programs: _programs,
+                          cohorts: _cohorts,
+                          onChanged: _load,
+                        ),
+                        icon: const Icon(Icons.upgrade_outlined, size: 18),
+                        label: const Text('Promote Students'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => StudentBulkTools.openGenerateStudentLoginsDialog(
+                          context: context,
+                          ref: ref,
+                          programs: _programs,
+                          onChanged: _load,
+                        ),
+                        icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                        label: const Text('Student Logins'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => StudentBulkTools.openImportCsvDialog(
+                          context: context,
+                          ref: ref,
+                          programs: _programs,
+                          cohorts: _cohorts,
+                          onChanged: _load,
+                        ),
+                        icon: const Icon(Icons.upload_file_outlined, size: 18),
+                        label: const Text('Import CSV'),
+                      ),
                       FilledButton.icon(
                         onPressed: () => StudentDialogs.openStudentFormDialog(
                           context: context,
@@ -108,6 +141,7 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                         icon: const Icon(Icons.person_add),
                         label: const Text('Add Student'),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 12),
