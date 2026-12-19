@@ -34,6 +34,7 @@ const createOrgSchema = z.object({
   name: z.string().min(2),
   code: z.string().min(2).max(20),
   crmTitle: z.string().min(2),
+  studentAppName: z.string().max(80).optional(),
   shortName: z.string().optional(),
   institutionType: z.enum(['school', 'college', 'both']),
   affiliationBoard: z.string().optional(),
@@ -82,15 +83,16 @@ organizationsRouter.post(
     await withTransaction(async (db) => {
       await db.run(
         `INSERT INTO organizations (
-           id, name, code, crm_title, short_name, institution_type, affiliation_board,
+           id, name, code, crm_title, student_app_name, short_name, institution_type, affiliation_board,
            custom_domain, primary_color, accent_color, receipt_footer, show_vendor_branding,
            email, phone, address, website, status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'active')`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'active')`,
         [
           orgId,
           data.name.trim(),
           data.code.trim().toUpperCase(),
           data.crmTitle.trim(),
+          data.studentAppName?.trim() || null,
           data.shortName?.trim() || data.code.trim().toUpperCase(),
           data.institutionType,
           data.affiliationBoard || null,
@@ -164,23 +166,25 @@ organizationsRouter.patch(
       `UPDATE organizations SET
          name = COALESCE($1, name),
          crm_title = COALESCE($2, crm_title),
-         short_name = $3,
-         institution_type = COALESCE($4, institution_type),
-         affiliation_board = $5,
-         custom_domain = $6,
-         primary_color = COALESCE($7, primary_color),
-         accent_color = COALESCE($8, accent_color),
-         receipt_footer = $9,
-         show_vendor_branding = COALESCE($10, show_vendor_branding),
-         email = $11,
-         phone = $12,
-         address = $13,
-         website = $14,
-         status = COALESCE($15, status)
-       WHERE id = $16`,
+         student_app_name = $3,
+         short_name = $4,
+         institution_type = COALESCE($5, institution_type),
+         affiliation_board = $6,
+         custom_domain = $7,
+         primary_color = COALESCE($8, primary_color),
+         accent_color = COALESCE($9, accent_color),
+         receipt_footer = $10,
+         show_vendor_branding = COALESCE($11, show_vendor_branding),
+         email = $12,
+         phone = $13,
+         address = $14,
+         website = $15,
+         status = COALESCE($16, status)
+       WHERE id = $17`,
       [
         data.name?.trim() ?? null,
         data.crmTitle?.trim() ?? null,
+        nextNullable(data.studentAppName, existing.student_app_name ?? null),
         nextNullable(data.shortName, existing.short_name),
         data.institutionType ?? null,
         nextNullable(data.affiliationBoard, existing.affiliation_board),
@@ -209,8 +213,14 @@ organizationsRouter.delete(
   asyncHandler(async (req, res) => {
     const targetId = req.params.id;
     const db = getDb();
-    const existing = await db.queryOne<{ id: string; code: string; name: string; logo_path: string | null }>(
-      'SELECT id, code, name, logo_path FROM organizations WHERE id = $1',
+    const existing = await db.queryOne<{
+      id: string;
+      code: string;
+      name: string;
+      logo_path: string | null;
+      student_app_logo_path: string | null;
+    }>(
+      'SELECT id, code, name, logo_path, student_app_logo_path FROM organizations WHERE id = $1',
       [targetId],
     );
     if (!existing) throw new NotFoundError('Organization not found');
@@ -227,7 +237,7 @@ organizationsRouter.delete(
       await tx.run('DELETE FROM organizations WHERE id = $1', [targetId]);
     });
 
-    for (const filePath of [...docPaths, existing.logo_path]) {
+    for (const filePath of [...docPaths, existing.logo_path, existing.student_app_logo_path]) {
       unlinkSafe(filePath);
     }
 
@@ -254,6 +264,51 @@ organizationsRouter.post(
     await db.run('UPDATE organizations SET logo_path = $1 WHERE id = $2', [req.file.path, req.tenantId]);
     if (prev?.logo_path && prev.logo_path !== req.file.path) {
       unlinkSafe(prev.logo_path);
+    }
+    const updated = (await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [req.tenantId]))!;
+    res.json({ item: formatDualBranding(updated).tenant });
+  }),
+);
+
+organizationsRouter.post(
+  '/student-logo',
+  requireTenant,
+  requireRoles('super_admin'),
+  uploadLogoMiddleware.single('file'),
+  asyncHandler(async (req, res) => {
+    if (!req.file) throw new AppError('Student app logo image file is required', 400, 'FILE_REQUIRED');
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    if (!matchesMagicBytes(req.file.path, ext)) {
+      unlinkSafe(req.file.path);
+      throw new AppError('Logo image contents do not match its declared extension', 400, 'INVALID_FILE_SIGNATURE');
+    }
+    const db = getDb();
+    const prev = await db.queryOne<{ student_app_logo_path: string | null }>(
+      'SELECT student_app_logo_path FROM organizations WHERE id = $1',
+      [req.tenantId],
+    );
+    await db.run('UPDATE organizations SET student_app_logo_path = $1 WHERE id = $2', [req.file.path, req.tenantId]);
+    if (prev?.student_app_logo_path && prev.student_app_logo_path !== req.file.path) {
+      unlinkSafe(prev.student_app_logo_path);
+    }
+    const updated = (await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [req.tenantId]))!;
+    res.json({ item: formatDualBranding(updated).tenant });
+  }),
+);
+
+organizationsRouter.delete(
+  '/student-logo',
+  requireTenant,
+  requireRoles('super_admin'),
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const prev = await db.queryOne<{ student_app_logo_path: string | null }>(
+      'SELECT student_app_logo_path FROM organizations WHERE id = $1',
+      [req.tenantId],
+    );
+    await db.run('UPDATE organizations SET student_app_logo_path = NULL WHERE id = $1', [req.tenantId]);
+    if (prev?.student_app_logo_path) {
+      unlinkSafe(prev.student_app_logo_path);
     }
     const updated = (await db.queryOne<OrganizationRow>('SELECT * FROM organizations WHERE id = $1', [req.tenantId]))!;
     res.json({ item: formatDualBranding(updated).tenant });

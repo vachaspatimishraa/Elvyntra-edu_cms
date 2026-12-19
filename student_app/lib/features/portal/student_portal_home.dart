@@ -5,6 +5,7 @@ import 'package:printing/printing.dart';
 import '../../core/auth/student_auth_provider.dart';
 import '../../core/theme/student_theme_provider.dart';
 import '../../shared/qr_code_widget.dart';
+import '../../shared/student_brand_logo.dart';
 
 class StudentPortalHome extends ConsumerStatefulWidget {
   const StudentPortalHome({super.key});
@@ -297,12 +298,23 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
     final isWide = MediaQuery.sizeOf(context).width >= 880;
     return Scaffold(
       appBar: AppBar(
+        leadingWidth: 52,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 12, top: 8, bottom: 8),
+          child: Center(
+            child: StudentBrandLogo(
+              networkLogoUrl: auth.studentAppLogoUrl,
+              size: 34,
+              borderRadius: 9,
+            ),
+          ),
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(auth.orgName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            Text(auth.studentAppName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             Text(
-              'Student App • ${auth.studentProfile?['admission_no'] ?? auth.user?['fullName'] ?? ''}',
+              '${auth.orgName} • ${auth.studentProfile?['admission_no'] ?? auth.user?['fullName'] ?? ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),

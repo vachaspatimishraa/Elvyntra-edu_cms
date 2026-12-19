@@ -13,7 +13,7 @@ class AppConfig {
 
   static const String appName = String.fromEnvironment(
     'APP_TITLE',
-    defaultValue: 'Student Portal',
+    defaultValue: 'EDU-CSM',
   );
 
   static String originFor(String baseUrl) {

@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/auth_provider.dart';
+import '../../core/config/app_config.dart';
 import '../../shared/widgets/ui_kit.dart';
 import 'widgets/integrations_and_geofence.dart';
 
@@ -20,6 +21,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
   List<Map<String, dynamic>> _sessions = [];
 
   final _crmTitleCtrl = TextEditingController();
+  final _studentAppNameCtrl = TextEditingController();
   final _orgNameCtrl = TextEditingController();
   final _shortNameCtrl = TextEditingController();
   final _primaryHexCtrl = TextEditingController();
@@ -38,6 +40,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
   void dispose() {
     _tabs.dispose();
     _crmTitleCtrl.dispose();
+    _studentAppNameCtrl.dispose();
     _orgNameCtrl.dispose();
     _shortNameCtrl.dispose();
     _primaryHexCtrl.dispose();
@@ -51,6 +54,9 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
     final active = ref.read(authProvider).activeOrg;
     if (active != null) {
       _crmTitleCtrl.text = active.crmTitle;
+      _studentAppNameCtrl.text = (active.studentAppName != null && active.studentAppName!.trim().isNotEmpty)
+          ? active.studentAppName!
+          : 'EDU-CSM';
       _orgNameCtrl.text = active.name;
       _shortNameCtrl.text = active.shortName;
       _primaryHexCtrl.text =
@@ -96,6 +102,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
       await ref.read(apiClientProvider).patch('/organizations/${active.id}', data: {
         'name': _orgNameCtrl.text.trim(),
         'crmTitle': _crmTitleCtrl.text.trim(),
+        'studentAppName': _studentAppNameCtrl.text.trim().isEmpty ? 'EDU-CSM' : _studentAppNameCtrl.text.trim(),
         'shortName': _shortNameCtrl.text.trim(),
         'institutionType': _instType,
         'primaryColor': _primaryHexCtrl.text.trim(),
@@ -137,10 +144,49 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
     }
   }
 
+  Future<void> _uploadStudentLogo() async {
+    final f = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+    );
+    if (f == null) return;
+    final fileLen = await f.length();
+    if (fileLen != null && fileLen > 5 * 1024 * 1024) {
+      if (mounted) showAppSnack(context, 'Logo file exceeds 5 MB limit', isError: true);
+      return;
+    }
+    try {
+      final bytes = await f.readAsBytes();
+      await ref.read(apiClientProvider).uploadMultipart(
+            '/organizations/student-logo',
+            fields: {},
+            fileName: f.name,
+            bytes: bytes,
+          );
+      await ref.read(authProvider.notifier).refreshSession();
+      await _load();
+      if (mounted) showAppSnack(context, 'Student app logo updated');
+    } catch (e) {
+      if (mounted) showAppSnack(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _resetStudentLogo() async {
+    try {
+      await ref.read(apiClientProvider).delete('/organizations/student-logo');
+      await ref.read(authProvider.notifier).refreshSession();
+      await _load();
+      if (mounted) showAppSnack(context, 'Student app logo reset to default');
+    } catch (e) {
+      if (mounted) showAppSnack(context, e.toString(), isError: true);
+    }
+  }
+
   Future<void> _createOrgDialog() async {
     final name = TextEditingController();
     final code = TextEditingController();
     final crmTitle = TextEditingController();
+    final studentAppName = TextEditingController(text: 'EDU-CSM');
     final adminEmail = TextEditingController();
     final adminPass = TextEditingController(text: 'Pass@1234');
     String type = 'college';
@@ -162,6 +208,8 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                 TextField(controller: code, decoration: const InputDecoration(labelText: 'Short Code (e.g., UCER)')),
                 const SizedBox(height: 10),
                 TextField(controller: crmTitle, decoration: const InputDecoration(labelText: 'White-Label CRM Title (e.g., UCER CRM)')),
+                const SizedBox(height: 10),
+                TextField(controller: studentAppName, decoration: const InputDecoration(labelText: 'Student App Name (default: EDU-CSM)')),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: type,
@@ -190,6 +238,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                     'name': name.text.trim(),
                     'code': code.text.trim(),
                     'crmTitle': crmTitle.text.trim(),
+                    if (studentAppName.text.trim().isNotEmpty) 'studentAppName': studentAppName.text.trim(),
                     'institutionType': type,
                     if (adminEmail.text.trim().isNotEmpty) 'adminEmail': adminEmail.text.trim(),
                     if (adminEmail.text.trim().isNotEmpty) 'adminPassword': adminPass.text,
@@ -211,6 +260,7 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
     name.dispose();
     code.dispose();
     crmTitle.dispose();
+    studentAppName.dispose();
     adminEmail.dispose();
     adminPass.dispose();
   }
@@ -551,6 +601,77 @@ class _OrganizationsScreenState extends ConsumerState<OrganizationsScreen> with 
                               TextField(controller: _orgNameCtrl, decoration: const InputDecoration(labelText: 'Official Institution Name')),
                               const SizedBox(height: 12),
                               TextField(controller: _crmTitleCtrl, decoration: const InputDecoration(labelText: 'White-Label CRM Display Name (e.g., UCER CRM)')),
+                              const SizedBox(height: 16),
+                              const Divider(),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Student Application Branding (EDU-CSM)',
+                                style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Customize the Student App display name while keeping the default Elvyntra logo, or upload a custom student app logo.',
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
+                              const SizedBox(height: 12),
+                              Builder(
+                                builder: (context) {
+                                  final customStudentLogo = ref.watch(authProvider).activeOrg?.studentAppLogoUrl;
+                                  final resolvedLogo = customStudentLogo != null && customStudentLogo.isNotEmpty
+                                      ? AppConfig.resolveUrl(customStudentLogo)
+                                      : '';
+                                  return Wrap(
+                                    spacing: 12,
+                                    runSpacing: 10,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: resolvedLogo.isNotEmpty
+                                            ? Image.network(
+                                                resolvedLogo,
+                                                width: 48,
+                                                height: 48,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, _, _) => Image.asset(
+                                                  'assets/branding/app_icon.png',
+                                                  width: 48,
+                                                  height: 48,
+                                                  fit: BoxFit.cover,
+                                                ),
+                                              )
+                                            : Image.asset(
+                                                'assets/branding/app_icon.png',
+                                                width: 48,
+                                                height: 48,
+                                                fit: BoxFit.cover,
+                                              ),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: _uploadStudentLogo,
+                                        icon: const Icon(Icons.image_outlined),
+                                        label: const Text('Change Student App Logo'),
+                                      ),
+                                      if (resolvedLogo.isNotEmpty)
+                                        TextButton.icon(
+                                          onPressed: _resetStudentLogo,
+                                          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                                          label: const Text('Use Default Logo'),
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _studentAppNameCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Student App Name',
+                                  hintText: 'EDU-CSM',
+                                ),
+                              ),
                               const SizedBox(height: 12),
                               ResponsiveFormRow(
                                 minRowWidth: 360,

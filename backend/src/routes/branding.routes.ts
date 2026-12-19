@@ -51,3 +51,18 @@ brandingRouter.get(
     res.sendFile(resolved);
   }),
 );
+
+brandingRouter.get(
+  '/student-logo/:orgId',
+  asyncHandler(async (req, res) => {
+    const org = await getDb().queryOne<{ student_app_logo_path: string | null }>(
+      "SELECT student_app_logo_path FROM organizations WHERE id = $1 AND status = 'active'",
+      [req.params.orgId],
+    );
+    const resolved = safeResolveUploadPath(org?.student_app_logo_path);
+    if (!resolved || !fs.existsSync(resolved)) {
+      throw new NotFoundError('Student app logo not found');
+    }
+    res.sendFile(resolved);
+  }),
+);

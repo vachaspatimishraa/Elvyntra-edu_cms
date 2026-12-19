@@ -19,7 +19,7 @@ class StudentApp extends ConsumerWidget {
     final themeMode = ref.watch(studentThemeProvider);
 
     return MaterialApp(
-      title: '${auth.orgName} Student App',
+      title: auth.studentAppName,
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
       theme: buildStudentLightTheme(),

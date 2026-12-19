@@ -34,6 +34,13 @@ class StudentAuthState {
   bool get mustChangePassword => user?['mustChangePassword'] == true;
   String get orgName => activeOrg?['name']?.toString() ?? AppConfig.appName;
   String get crmTitle => activeOrg?['crmTitle']?.toString() ?? activeOrg?['crm_title']?.toString() ?? orgName;
+  String get studentAppName {
+    final custom = activeOrg?['studentAppName']?.toString().trim() ?? activeOrg?['student_app_name']?.toString().trim();
+    if (custom != null && custom.isNotEmpty) return custom;
+    return AppConfig.appName;
+  }
+
+  String? get studentAppLogoUrl => activeOrg?['studentAppLogoUrl']?.toString();
 
   Color get primaryColor {
     final hex = activeOrg?['primaryColor']?.toString() ?? '';

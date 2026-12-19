@@ -10,6 +10,8 @@ export interface OrganizationRow {
   affiliation_board: string | null;
   custom_domain: string | null;
   logo_path: string | null;
+  student_app_name?: string | null;
+  student_app_logo_path?: string | null;
   primary_color: string;
   accent_color: string;
   receipt_footer: string | null;
@@ -44,6 +46,8 @@ export function formatDualBranding(org?: OrganizationRow | null) {
           affiliationBoard: org.affiliation_board,
           customDomain: org.custom_domain,
           logoUrl: org.logo_path ? `/api/v1/branding/logo/${org.id}` : null,
+          studentAppName: org.student_app_name || 'EDU-CSM',
+          studentAppLogoUrl: org.student_app_logo_path ? `/api/v1/branding/student-logo/${org.id}` : null,
           primaryColor: org.primary_color || platform.primaryColor,
           accentColor: org.accent_color || platform.accentColor,
           receiptFooter: org.receipt_footer,

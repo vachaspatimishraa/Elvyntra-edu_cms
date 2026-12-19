@@ -53,6 +53,8 @@ class TenantBranding {
   final String? affiliationBoard;
   final String? customDomain;
   final String? logoUrl;
+  final String? studentAppName;
+  final String? studentAppLogoUrl;
   final Color primaryColor;
   final Color accentColor;
   final String? receiptFooter;
@@ -72,6 +74,8 @@ class TenantBranding {
     this.affiliationBoard,
     this.customDomain,
     this.logoUrl,
+    this.studentAppName,
+    this.studentAppLogoUrl,
     required this.primaryColor,
     required this.accentColor,
     this.receiptFooter,
@@ -93,6 +97,8 @@ class TenantBranding {
       affiliationBoard: json['affiliationBoard']?.toString(),
       customDomain: json['customDomain']?.toString(),
       logoUrl: json['logoUrl']?.toString(),
+      studentAppName: json['studentAppName']?.toString() ?? json['student_app_name']?.toString(),
+      studentAppLogoUrl: json['studentAppLogoUrl']?.toString(),
       primaryColor: AppTheme.parseHex(
         json['primaryColor']?.toString(),
         fallback: const Color(BrandConfig.primaryColorHex),

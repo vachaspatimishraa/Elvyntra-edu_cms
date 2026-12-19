@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/student_auth_provider.dart';
+import '../../shared/student_brand_logo.dart';
 
 class StudentLoginScreen extends ConsumerStatefulWidget {
   const StudentLoginScreen({super.key});
@@ -165,14 +166,16 @@ class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    CircleAvatar(
-                      radius: 28,
-                      backgroundColor: cs.primary,
-                      child: Icon(Icons.school_rounded, size: 30, color: cs.onPrimary),
+                    Center(
+                      child: StudentBrandLogo(
+                        networkLogoUrl: auth.studentAppLogoUrl,
+                        size: 64,
+                        borderRadius: 16,
+                      ),
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      '${auth.orgName} Student App',
+                      auth.studentAppName,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
                     ),

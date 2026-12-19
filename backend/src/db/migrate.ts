@@ -64,6 +64,8 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
     ALTER TABLE employee_attendance ADD COLUMN IF NOT EXISTS geofence_status TEXT DEFAULT 'not_checked';
 
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS public_portal_enabled INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS student_app_name TEXT;
+    ALTER TABLE organizations ADD COLUMN IF NOT EXISTS student_app_logo_path TEXT;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS upi_id TEXT;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS upi_payee_name TEXT;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS payment_gateway_provider TEXT NOT NULL DEFAULT 'none';

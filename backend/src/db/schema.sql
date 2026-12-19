@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS organizations (
   affiliation_board TEXT,
   custom_domain TEXT UNIQUE,
   logo_path TEXT,
+  student_app_name TEXT,
+  student_app_logo_path TEXT,
   primary_color TEXT NOT NULL DEFAULT '#15803D',
   accent_color TEXT NOT NULL DEFAULT '#22C55E',
   receipt_footer TEXT,
