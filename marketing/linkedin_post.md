@@ -14,7 +14,9 @@ Here is what powers Elvyntra EDU-CMS under the hood:
 - **Academics & Examinations**: Manage programs, subjects, class timetables, exam schedules, marks publishing, and printable admit cards.
 - **Fees & Official PDF Receipts**: Configure session-based fee structures, handle discounts and partial/full payments, send reminders, and generate official PDF receipts.
 - **HR, Attendance, Leaves & Payroll**: Manage staff profiles, document verification, daily student & employee attendance, leave approvals, salary structures, monthly payroll runs, and PDF payslips.
-- **Built for Production**: Powered by **Flutter** (Web, Android, Windows, Linux) and **Node.js + TypeScript** with **SQLite (WAL) / PostgreSQL SSL**, JWT authentication, and 6-digit email OTP password recovery.
+- **Standalone Student App (`EDU-CSM`):** Dedicated student portal with school-code ID login, homework/notes PDFs, attendance, fees, exams, admit cards, and synced notifications.
+- **Geofenced Attendance & Smart Operating Hours:** GPS radius checks with timezone alignment, org operating hours presets (`School 9–3`, `College 10–4`, `Batch 4–5`), Balanced/Strict modes, automatic Present/Late/Half-Day rules, and live punch-zone indicators.
+- **Built for Production**: Powered by **Flutter** (Web, Android, Windows, Linux) and **Node.js + TypeScript** with **PostgreSQL SSL (production) / PGlite (local)**, JWT authentication, and 6-digit email OTP password recovery.
 
 Watch the intro video and swipe through the screenshots to see it in action.
 
