@@ -37,6 +37,23 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
 
     ALTER TABLE user_teaching_scopes ADD COLUMN IF NOT EXISTS is_class_teacher INTEGER NOT NULL DEFAULT 0;
 
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS time_window_enabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS operating_start TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS operating_end TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS attendance_policy_mode TEXT NOT NULL DEFAULT 'balanced';
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS check_in_early_minutes INTEGER NOT NULL DEFAULT 15;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS late_grace_minutes INTEGER NOT NULL DEFAULT 5;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS late_cutoff_time TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS check_in_start TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS check_in_end TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS check_out_start TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS check_out_end TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS half_day_enabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS half_day_check_in_start TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS half_day_check_in_end TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS half_day_check_out_start TEXT;
+    ALTER TABLE branches ADD COLUMN IF NOT EXISTS half_day_check_out_end TEXT;
+
     CREATE TABLE IF NOT EXISTS user_hidden_notices (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       notice_id TEXT NOT NULL REFERENCES notices(id) ON DELETE CASCADE,

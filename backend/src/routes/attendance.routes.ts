@@ -10,6 +10,13 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 import { evaluateGeofence, type GeofenceBranchConfig } from '../utils/geofence.js';
 import {
+  evaluateCheckInTime,
+  evaluateCheckOutTime,
+  resolveAttendanceWindows,
+  serializeGeofencePolicy,
+  type BranchPolicyConfig,
+} from '../utils/attendancePolicy.js';
+import {
   allowedCohortIds,
   allowedProgramIds,
   assertProgramAccess,
@@ -380,12 +387,24 @@ attendanceRouter.post(
     // Resolve branch geofence (fallback to org's main branch if employee has no branch assigned)
     const branch =
       (emp.branch_id
-        ? await db.queryOne<GeofenceBranchConfig>(
-            'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE id = $1 AND organization_id = $2',
+        ? await db.queryOne<GeofenceBranchConfig & BranchPolicyConfig>(
+            `SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled,
+                    time_window_enabled, operating_start, operating_end, attendance_policy_mode,
+                    check_in_early_minutes, late_grace_minutes, late_cutoff_time,
+                    check_in_start, check_in_end, check_out_start, check_out_end,
+                    half_day_enabled, half_day_check_in_start, half_day_check_in_end,
+                    half_day_check_out_start, half_day_check_out_end
+             FROM branches WHERE id = $1 AND organization_id = $2`,
             [emp.branch_id, req.tenantId],
           )
-        : await db.queryOne<GeofenceBranchConfig>(
-            'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1',
+        : await db.queryOne<GeofenceBranchConfig & BranchPolicyConfig>(
+            `SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled,
+                    time_window_enabled, operating_start, operating_end, attendance_policy_mode,
+                    check_in_early_minutes, late_grace_minutes, late_cutoff_time,
+                    check_in_start, check_in_end, check_out_start, check_out_end,
+                    half_day_enabled, half_day_check_in_start, half_day_check_in_end,
+                    half_day_check_out_start, half_day_check_out_end
+             FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1`,
             [req.tenantId],
           )) ?? null;
 
@@ -413,6 +432,24 @@ attendanceRouter.post(
       [req.tenantId, empId, date],
     );
 
+    // Enforce organization operating hours (Early -> Present -> Late -> Half Day -> Blocked)
+    const windows = resolveAttendanceWindows(branch);
+    let resolvedStatus: 'present' | 'late' | 'half_day' = 'present';
+    const enforceWindow = isSelfCheckIn && windows.enabled && Number(emp.geofence_exempt) !== 1;
+    if (enforceWindow) {
+      const check =
+        data.action === 'check_in'
+          ? evaluateCheckInTime(nowTime, windows)
+          : evaluateCheckOutTime(nowTime, existingAtt?.status, windows);
+      if (!check.allowed) {
+        throw new AppError(check.message, 403, 'OUTSIDE_TIME_WINDOW');
+      }
+      resolvedStatus = check.status;
+    } else if (data.action === 'check_out' && existingAtt?.status) {
+      resolvedStatus =
+        existingAtt.status === 'half_day' ? 'half_day' : existingAtt.status === 'late' ? 'late' : 'present';
+    }
+
     if (data.action === 'check_in') {
       if (!canManage && existingAtt && ['on_leave', 'holiday', 'absent'].includes(existingAtt.status)) {
         throw new AppError(
@@ -426,7 +463,7 @@ attendanceRouter.post(
            id, organization_id, employee_id, attendance_date, status, check_in_time,
            check_in_lat, check_in_lng, check_in_distance_meters, geofence_status, remarks, marked_by
          )
-         VALUES ($1, $2, $3, $4, 'present', $5, $6, $7, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, $4, $12, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (organization_id, employee_id, attendance_date)
          DO UPDATE SET
            check_in_time = COALESCE(employee_attendance.check_in_time, EXCLUDED.check_in_time),
@@ -435,7 +472,7 @@ attendanceRouter.post(
            check_in_distance_meters = COALESCE(employee_attendance.check_in_distance_meters, EXCLUDED.check_in_distance_meters),
            geofence_status = EXCLUDED.geofence_status,
            remarks = COALESCE(EXCLUDED.remarks, employee_attendance.remarks),
-           status = 'present'`,
+           status = CASE WHEN employee_attendance.check_in_time IS NULL THEN EXCLUDED.status ELSE employee_attendance.status END`,
         [
           uuidv4(),
           req.tenantId,
@@ -448,6 +485,7 @@ attendanceRouter.post(
           geo.status,
           data.remarks?.trim() || null,
           req.user!.id,
+          resolvedStatus,
         ],
       );
     } else {
@@ -463,7 +501,8 @@ attendanceRouter.post(
            check_out_lat = $2,
            check_out_lng = $3,
            check_out_distance_meters = $4,
-           geofence_status = CASE WHEN $5 = 'outside' THEN $5 ELSE COALESCE(geofence_status, $5) END
+           geofence_status = CASE WHEN $5 = 'outside' THEN $5 ELSE COALESCE(geofence_status, $5) END,
+           status = CASE WHEN $9 = 'half_day' THEN 'half_day' ELSE status END
          WHERE organization_id = $6 AND employee_id = $7 AND attendance_date = $8`,
         [
           nowTime,
@@ -474,6 +513,7 @@ attendanceRouter.post(
           req.tenantId,
           empId,
           date,
+          resolvedStatus,
         ],
       );
     }
@@ -591,12 +631,24 @@ attendanceRouter.get(
     }
 
     const branch = emp.branch_id
-      ? await db.queryOne<GeofenceBranchConfig>(
-          'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE id = $1 AND organization_id = $2',
+      ? await db.queryOne<GeofenceBranchConfig & BranchPolicyConfig>(
+          `SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled,
+                  time_window_enabled, operating_start, operating_end, attendance_policy_mode,
+                  check_in_early_minutes, late_grace_minutes, late_cutoff_time,
+                  check_in_start, check_in_end, check_out_start, check_out_end,
+                  half_day_enabled, half_day_check_in_start, half_day_check_in_end,
+                  half_day_check_out_start, half_day_check_out_end
+           FROM branches WHERE id = $1 AND organization_id = $2`,
           [emp.branch_id, req.tenantId],
         )
-      : await db.queryOne<GeofenceBranchConfig>(
-          'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1',
+      : await db.queryOne<GeofenceBranchConfig & BranchPolicyConfig>(
+          `SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled,
+                  time_window_enabled, operating_start, operating_end, attendance_policy_mode,
+                  check_in_early_minutes, late_grace_minutes, late_cutoff_time,
+                  check_in_start, check_in_end, check_out_start, check_out_end,
+                  half_day_enabled, half_day_check_in_start, half_day_check_in_end,
+                  half_day_check_out_start, half_day_check_out_end
+           FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1`,
           [req.tenantId],
         );
 
@@ -622,6 +674,7 @@ attendanceRouter.get(
 
     const summarizeRows = (rows: Array<{ attendance_date: string; status: string }>) => {
       let present = 0;
+      let late = 0;
       let absent = 0;
       let halfDay = 0;
       let onLeave = 0;
@@ -629,6 +682,7 @@ attendanceRouter.get(
       const absentDates: string[] = [];
       for (const row of rows) {
         if (row.status === 'present') present++;
+        else if (row.status === 'late') late++;
         else if (row.status === 'absent') {
           absent++;
           absentDates.push(row.attendance_date);
@@ -636,9 +690,9 @@ attendanceRouter.get(
         else if (row.status === 'on_leave') onLeave++;
         else if (row.status === 'holiday') holiday++;
       }
-      const workingMarked = present + absent + halfDay + onLeave;
-      const percentage = workingMarked > 0 ? Math.round(((present + halfDay * 0.5) / workingMarked) * 1000) / 10 : 0;
-      return { present, absent, halfDay, onLeave, holiday, workingMarked, percentage, absentDates: absentDates.sort() };
+      const workingMarked = present + late + absent + halfDay + onLeave;
+      const percentage = workingMarked > 0 ? Math.round(((present + late + halfDay * 0.5) / workingMarked) * 1000) / 10 : 0;
+      return { present, late, absent, halfDay, onLeave, holiday, workingMarked, percentage, absentDates: absentDates.sort() };
     };
 
     const [todayRow, items, currentMonthRows, yearlyRows] = await Promise.all([
@@ -691,16 +745,7 @@ attendanceRouter.get(
         full_name: `${emp.first_name} ${emp.last_name}`.trim(),
         geofence_exempt: Number(emp.geofence_exempt) === 1,
       },
-      geofence: branch
-        ? {
-            branchId: branch.id,
-            branchName: branch.name,
-            enabled: Number(branch.geofence_enabled) === 1,
-            latitude: branch.latitude,
-            longitude: branch.longitude,
-            radiusMeters: branch.geofence_radius_meters || 150,
-          }
-        : null,
+      geofence: serializeGeofencePolicy(branch),
       today: todayRow ?? null,
       summary: filteredSummary,
       filteredSummary: { startDate: filterStart, endDate: filterEnd, ...filteredSummary },

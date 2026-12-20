@@ -391,15 +391,40 @@ organizationsRouter.patch(
   requireTenant,
   requireRoles('super_admin', 'org_admin'),
   asyncHandler(async (req, res) => {
+    const hhmm = z.string().regex(/^\d{2}:\d{2}$/).nullable().optional();
     const schema = z.object({
       latitude: z.number().min(-90).max(90).nullable(),
       longitude: z.number().min(-180).max(180).nullable(),
       geofenceRadiusMeters: z.number().int().min(20).max(10000).default(150),
       geofenceEnabled: z.boolean().default(true),
+      timeWindowEnabled: z.boolean().optional(),
+      operatingStart: hhmm,
+      operatingEnd: hhmm,
+      attendancePolicyMode: z.enum(['balanced', 'strict']).optional(),
+      checkInEarlyMinutes: z.number().int().min(0).max(120).optional(),
+      lateGraceMinutes: z.number().int().min(0).max(60).optional(),
+      lateCutoffTime: hhmm,
+      checkInStart: hhmm,
+      checkInEnd: hhmm,
+      checkOutStart: hhmm,
+      checkOutEnd: hhmm,
+      halfDayEnabled: z.boolean().optional(),
+      halfDayCheckInStart: hhmm,
+      halfDayCheckInEnd: hhmm,
+      halfDayCheckOutStart: hhmm,
+      halfDayCheckOutEnd: hhmm,
     });
     const data = schema.parse(req.body);
     if (data.geofenceEnabled && (data.latitude === null || data.longitude === null)) {
       throw new AppError('Latitude and longitude are required when enabling geofencing', 400, 'COORDS_REQUIRED');
+    }
+    if (data.timeWindowEnabled) {
+      if (data.operatingStart && data.operatingEnd && data.operatingStart >= data.operatingEnd) {
+        throw new AppError('Organization start time must be before end time.', 400, 'INVALID_TIME_WINDOW');
+      }
+      if (!data.operatingStart && (!data.checkInStart || !data.checkInEnd)) {
+        throw new AppError('Set organization operating start & end times.', 400, 'TIME_WINDOW_REQUIRED');
+      }
     }
     const db = getDb();
     const existing = await db.queryOne('SELECT id FROM branches WHERE id = $1 AND organization_id = $2', [
@@ -412,13 +437,45 @@ organizationsRouter.patch(
          latitude = $1,
          longitude = $2,
          geofence_radius_meters = $3,
-         geofence_enabled = $4
-       WHERE id = $5 AND organization_id = $6`,
+         geofence_enabled = $4,
+         time_window_enabled = COALESCE($5, time_window_enabled),
+         operating_start = COALESCE($6, operating_start),
+         operating_end = COALESCE($7, operating_end),
+         attendance_policy_mode = COALESCE($8, attendance_policy_mode),
+         check_in_early_minutes = COALESCE($9, check_in_early_minutes),
+         late_grace_minutes = COALESCE($10, late_grace_minutes),
+         late_cutoff_time = $11,
+         check_in_start = $12,
+         check_in_end = $13,
+         check_out_start = $14,
+         check_out_end = $15,
+         half_day_enabled = COALESCE($16, half_day_enabled),
+         half_day_check_in_start = $17,
+         half_day_check_in_end = $18,
+         half_day_check_out_start = $19,
+         half_day_check_out_end = $20
+       WHERE id = $21 AND organization_id = $22`,
       [
         data.latitude,
         data.longitude,
         data.geofenceRadiusMeters,
         data.geofenceEnabled ? 1 : 0,
+        data.timeWindowEnabled === undefined ? null : data.timeWindowEnabled ? 1 : 0,
+        data.operatingStart ?? null,
+        data.operatingEnd ?? null,
+        data.attendancePolicyMode ?? null,
+        data.checkInEarlyMinutes ?? null,
+        data.lateGraceMinutes ?? null,
+        data.lateCutoffTime ?? null,
+        data.checkInStart ?? null,
+        data.checkInEnd ?? null,
+        data.checkOutStart ?? null,
+        data.checkOutEnd ?? null,
+        data.halfDayEnabled === undefined ? null : data.halfDayEnabled ? 1 : 0,
+        data.halfDayCheckInStart ?? null,
+        data.halfDayCheckInEnd ?? null,
+        data.halfDayCheckOutStart ?? null,
+        data.halfDayCheckOutEnd ?? null,
         req.params.id,
         req.tenantId,
       ],

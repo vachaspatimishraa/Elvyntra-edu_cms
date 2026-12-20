@@ -59,6 +59,67 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
     return '$h12:$min $period';
   }
 
+  int? _toMinutes(dynamic raw) {
+    final s = raw?.toString().trim() ?? '';
+    final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(s);
+    if (m == null) return null;
+    return (int.tryParse(m.group(1)!) ?? 0) * 60 + (int.tryParse(m.group(2)!) ?? 0);
+  }
+
+  ({String label, Color color}) _computeLivePunchZone({
+    required Map<String, dynamic> geo,
+    required bool checkedIn,
+    required bool checkedOut,
+  }) {
+    final policy = (geo['attendancePolicy'] as Map<String, dynamic>?) ?? geo;
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+
+    if (checkedOut) {
+      return (label: 'Done for Today', color: const Color(0xFF16A34A));
+    }
+
+    if (!checkedIn) {
+      final open = _toMinutes(policy['checkInOpen'] ?? geo['checkInStart']);
+      final onTimeEnd = _toMinutes(policy['onTimeEnd'] ?? geo['onTimeEnd'] ?? geo['checkInEnd']);
+      final lateEnd = _toMinutes(policy['lateEnd'] ?? geo['lateCutoffTime'] ?? geo['checkInEnd']);
+      final hdEnabled = (policy['halfDayEnabled'] ?? geo['halfDayEnabled']) == true;
+      final hdInEnd = _toMinutes(policy['halfDayInEnd'] ?? geo['halfDayCheckInEnd']);
+
+      if (open != null && nowMin < open) {
+        return (label: 'Opens at ${_fmtClock(policy['checkInOpen'] ?? geo['checkInStart'])}', color: const Color(0xFF64748B));
+      }
+      if (onTimeEnd != null && nowMin <= onTimeEnd) {
+        return (label: 'Now: PRESENT', color: const Color(0xFF16A34A));
+      }
+      if (lateEnd != null && nowMin <= lateEnd) {
+        return (label: 'Now: LATE', color: const Color(0xFFD97706));
+      }
+      if (hdEnabled && hdInEnd != null && nowMin <= hdInEnd) {
+        return (label: 'Now: HALF DAY', color: const Color(0xFFEA580C));
+      }
+      return (label: 'Check-In Closed', color: const Color(0xFFDC2626));
+    }
+
+    // Already checked in -> evaluate check-out window
+    final hdEnabled = (policy['halfDayEnabled'] ?? geo['halfDayEnabled']) == true;
+    final hdOutStart = _toMinutes(policy['halfDayOutStart'] ?? geo['halfDayCheckOutStart']);
+    final hdOutEnd = _toMinutes(policy['halfDayOutEnd'] ?? geo['halfDayCheckOutEnd']);
+    final outOpen = _toMinutes(policy['checkOutOpen'] ?? geo['checkOutStart']);
+    final outClose = _toMinutes(policy['checkOutClose'] ?? geo['checkOutEnd']);
+
+    if (hdEnabled && hdOutStart != null && hdOutEnd != null && nowMin >= hdOutStart && nowMin <= hdOutEnd) {
+      return (label: 'Check-Out: HALF DAY', color: const Color(0xFFEA580C));
+    }
+    if (outOpen != null && outClose != null && nowMin >= outOpen && nowMin <= outClose) {
+      return (label: 'Check-Out: OPEN', color: const Color(0xFF16A34A));
+    }
+    if (outOpen != null && nowMin < outOpen) {
+      return (label: 'Check-Out at ${_fmtClock(policy['checkOutOpen'] ?? geo['checkOutStart'])}', color: const Color(0xFF64748B));
+    }
+    return (label: 'Check-Out Closed', color: const Color(0xFFDC2626));
+  }
+
   Future<void> _loadTimeline() async {
     if (mounted) setState(() => _loadingTimeline = true);
     try {
@@ -749,6 +810,92 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
               ],
             ),
             const Divider(height: 22),
+            // Organization Operating Hours & Live Punch Zone banner (if configured by Org Admin)
+            if (geo['timeWindowEnabled'] == true && emp['geofenceExempt'] != true) ...[
+              Builder(builder: (_) {
+                final policy = (geo['attendancePolicy'] as Map<String, dynamic>?) ?? geo;
+                final zone = _computeLivePunchZone(geo: geo, checkedIn: checkedIn, checkedOut: checkedOut);
+                final opStart = geo['operatingStart'] ?? policy['operatingStart'] ?? geo['checkInStart'];
+                final opEnd = geo['operatingEnd'] ?? policy['operatingEnd'] ?? geo['checkOutStart'];
+                final mode = (geo['attendancePolicyMode'] ?? policy['mode'])?.toString() == 'strict' ? 'Strict' : 'Balanced';
+                final onTimeEnd = policy['onTimeEnd'] ?? geo['onTimeEnd'];
+                final lateEnd = policy['lateEnd'] ?? geo['lateCutoffTime'] ?? geo['checkInEnd'];
+                final hdEnabled = (policy['halfDayEnabled'] ?? geo['halfDayEnabled']) == true;
+                final hdInEnd = policy['halfDayInEnd'] ?? geo['halfDayCheckInEnd'];
+                final outOpen = policy['checkOutOpen'] ?? geo['checkOutStart'];
+                final outClose = policy['checkOutClose'] ?? geo['checkOutEnd'];
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Theme.of(context).dividerColor),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Icon(Icons.schedule_outlined, size: 17),
+                          Text(
+                            'Org Hours: ${_fmtClock(opStart)} – ${_fmtClock(opEnd)}',
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: zone.color.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: zone.color.withValues(alpha: 0.5)),
+                            ),
+                            child: Text(
+                              zone.label,
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: zone.color),
+                            ),
+                          ),
+                          Text(
+                            '$mode Mode',
+                            style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        children: [
+                          if (onTimeEnd != null)
+                            Text(
+                              'On-Time ≤ ${_fmtClock(onTimeEnd)}',
+                              style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                          if (lateEnd != null)
+                            Text(
+                              'Late ≤ ${_fmtClock(lateEnd)}',
+                              style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                          if (hdEnabled && hdInEnd != null)
+                            Text(
+                              'Half-Day In ≤ ${_fmtClock(hdInEnd)}',
+                              style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                          if (outOpen != null && outClose != null)
+                            Text(
+                              'Check-Out: ${_fmtClock(outOpen)}–${_fmtClock(outClose)}',
+                              style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
             // Live Geofence Status Feedback Panel
             if (geoEnabled && emp['geofenceExempt'] != true) ...[
               Container(
@@ -837,6 +984,14 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                   label: Text(checkedOut ? 'Checked Out (${_fmtClock(todayAtt?['check_out_time'])})' : 'GPS Check Out'),
                 ),
                 Chip(label: Text('This Month: ${monthSum['presentDays'] ?? 0} Present (${monthSum['percentage'] ?? 0}%)')),
+                if ((monthSum['lateDays'] as num? ?? 0) > 0)
+                  Chip(
+                    backgroundColor: const Color(0xFFD97706).withValues(alpha: 0.14),
+                    label: Text(
+                      'Late: ${monthSum['lateDays']}',
+                      style: const TextStyle(color: Color(0xFFB45309), fontWeight: FontWeight.w600),
+                    ),
+                  ),
                 if (monthSum['leaveDays'] != null && (monthSum['leaveDays'] as num) > 0)
                   Chip(label: Text('Leaves: ${monthSum['leaveDays']}')),
                 if (payslip != null)
@@ -857,7 +1012,7 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                   KpiCard(
                     title: 'This Month Present',
                     value: '${monthSum['presentDays'] ?? 0}',
-                    subtitle: '${monthSum['percentage'] ?? 0}% rate',
+                    subtitle: '${monthSum['lateDays'] ?? 0} late • ${monthSum['percentage'] ?? 0}%',
                     icon: Icons.check_circle_outline,
                     color: const Color(0xFF16A34A),
                   ),
@@ -871,7 +1026,7 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                   KpiCard(
                     title: 'Yearly Absent (${yearSum['year'] ?? DateTime.now().year})',
                     value: '${yearSum['absentDays'] ?? 0}',
-                    subtitle: '${yearSum['presentDays'] ?? 0} present days',
+                    subtitle: '${yearSum['presentDays'] ?? 0} present • ${yearSum['lateDays'] ?? 0} late',
                     icon: Icons.event_busy_outlined,
                     color: const Color(0xFFB45309),
                   ),
@@ -924,6 +1079,12 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                         runSpacing: 6,
                         children: [
                           Chip(label: Text('Present: ${filt['present'] ?? 0}')),
+                          Chip(
+                            backgroundColor: (filt['late'] as num? ?? 0) > 0
+                                ? const Color(0xFFD97706).withValues(alpha: 0.14)
+                                : null,
+                            label: Text('Late: ${filt['late'] ?? 0}'),
+                          ),
                           Chip(label: Text('Absent: ${filt['absent'] ?? 0}')),
                           Chip(label: Text('Half Day: ${filt['halfDay'] ?? 0}')),
                           Chip(label: Text('Leave: ${filt['onLeave'] ?? 0}')),

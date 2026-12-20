@@ -5,6 +5,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { getUserTeachingScopes } from '../utils/teachingScope.js';
+import { serializeGeofencePolicy, type BranchPolicyConfig } from '../utils/attendancePolicy.js';
 
 export const dashboardRouter = Router();
 dashboardRouter.use(requireAuth, requireTenant);
@@ -138,7 +139,7 @@ dashboardRouter.get(
     if (linkedEmployee) {
       const [branch, todayAtt, monthAttRows, yearAttRows, latestPayslip, upcomingEvents, recentNotices] = await Promise.all([
         linkedEmployee.branch_id
-          ? db.queryOne<{
+          ? db.queryOne<BranchPolicyConfig & {
               id: string;
               name: string;
               latitude: number | null;
@@ -146,10 +147,16 @@ dashboardRouter.get(
               geofence_radius_meters: number | null;
               geofence_enabled: number;
             }>(
-              'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE id = $1 AND organization_id = $2',
+              `SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled,
+                      time_window_enabled, operating_start, operating_end, attendance_policy_mode,
+                      check_in_early_minutes, late_grace_minutes, late_cutoff_time,
+                      check_in_start, check_in_end, check_out_start, check_out_end,
+                      half_day_enabled, half_day_check_in_start, half_day_check_in_end,
+                      half_day_check_out_start, half_day_check_out_end
+               FROM branches WHERE id = $1 AND organization_id = $2`,
               [linkedEmployee.branch_id, orgId],
             )
-          : db.queryOne<{
+          : db.queryOne<BranchPolicyConfig & {
               id: string;
               name: string;
               latitude: number | null;
@@ -157,7 +164,13 @@ dashboardRouter.get(
               geofence_radius_meters: number | null;
               geofence_enabled: number;
             }>(
-              'SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1',
+              `SELECT id, name, latitude, longitude, geofence_radius_meters, geofence_enabled,
+                      time_window_enabled, operating_start, operating_end, attendance_policy_mode,
+                      check_in_early_minutes, late_grace_minutes, late_cutoff_time,
+                      check_in_start, check_in_end, check_out_start, check_out_end,
+                      half_day_enabled, half_day_check_in_start, half_day_check_in_end,
+                      half_day_check_out_start, half_day_check_out_end
+               FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, created_at ASC LIMIT 1`,
               [orgId],
             ),
         db.queryOne(
@@ -200,21 +213,23 @@ dashboardRouter.get(
 
       const summarize = (rows: Array<{ attendance_date: string; status: string }>) => {
         let presentDays = 0;
+        let lateDays = 0;
         let absentDays = 0;
         let halfDays = 0;
         let leaveDays = 0;
         const absentDates: string[] = [];
         for (const r of rows) {
           if (r.status === 'present') presentDays++;
+          else if (r.status === 'late') lateDays++;
           else if (r.status === 'absent') {
             absentDays++;
             absentDates.push(r.attendance_date);
           } else if (r.status === 'half_day') halfDays++;
           else if (r.status === 'on_leave') leaveDays++;
         }
-        const marked = presentDays + absentDays + halfDays + leaveDays;
-        const percentage = marked > 0 ? Math.round(((presentDays + halfDays * 0.5) / marked) * 1000) / 10 : 0;
-        return { presentDays, absentDays, halfDays, leaveDays, percentage, absentDates: absentDates.sort() };
+        const marked = presentDays + lateDays + absentDays + halfDays + leaveDays;
+        const percentage = marked > 0 ? Math.round(((presentDays + lateDays + halfDays * 0.5) / marked) * 1000) / 10 : 0;
+        return { presentDays, lateDays, absentDays, halfDays, leaveDays, percentage, absentDates: absentDates.sort() };
       };
       const monthStats = summarize(monthAttRows);
       const yearStats = summarize(yearAttRows);
@@ -230,14 +245,7 @@ dashboardRouter.get(
           branchName: branch?.name ?? null,
           geofenceExempt: Number(linkedEmployee.geofence_exempt) === 1,
         },
-        geofence: branch
-          ? {
-              enabled: Number(branch.geofence_enabled) === 1,
-              latitude: branch.latitude,
-              longitude: branch.longitude,
-              radiusMeters: branch.geofence_radius_meters || 150,
-            }
-          : null,
+        geofence: serializeGeofencePolicy(branch),
         todayAttendance: todayAtt ?? null,
         monthSummary: {
           month: monthPrefix,
