@@ -23,8 +23,31 @@ import { sendOrgWhatsappMessage } from '../utils/whatsapp.js';
 export const attendanceRouter = Router();
 attendanceRouter.use(requireAuth, requireTenant);
 
-function getLocalToday(now = new Date()): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+const DEFAULT_TZ_OFFSET_MINUTES =
+  process.env.APP_TZ_OFFSET_MINUTES !== undefined && Number.isFinite(Number(process.env.APP_TZ_OFFSET_MINUTES))
+    ? Number(process.env.APP_TZ_OFFSET_MINUTES)
+    : 330; // Default IST (+05:30)
+
+function resolveTzOffsetMinutes(raw: unknown): number {
+  const parsed = Number(raw);
+  if (raw !== undefined && raw !== null && raw !== '' && Number.isFinite(parsed) && parsed >= -720 && parsed <= 840) {
+    return Math.round(parsed);
+  }
+  return DEFAULT_TZ_OFFSET_MINUTES;
+}
+
+function getShiftedClock(now = new Date(), tzOffsetMinutes = DEFAULT_TZ_OFFSET_MINUTES): { date: string; time: string } {
+  const shifted = new Date(now.getTime() + tzOffsetMinutes * 60_000);
+  const yyyy = shifted.getUTCFullYear();
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(shifted.getUTCDate()).padStart(2, '0');
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const min = String(shifted.getUTCMinutes()).padStart(2, '0');
+  return { date: `${yyyy}-${mm}-${dd}`, time: `${hh}:${min}` };
+}
+
+function getLocalToday(now = new Date(), tzOffsetMinutes = DEFAULT_TZ_OFFSET_MINUTES): string {
+  return getShiftedClock(now, tzOffsetMinutes).date;
 }
 
 // Student Attendance
@@ -322,14 +345,16 @@ attendanceRouter.post(
       lng: z.number().min(-180).max(180).optional().nullable(),
       isMocked: z.boolean().optional(),
       remarks: z.string().max(300).optional(),
+      tzOffsetMinutes: z.number().min(-720).max(840).optional(),
     });
     const data = schema.parse(req.body);
     const db = getDb();
-    const now = new Date();
-    const localToday = getLocalToday(now);
+    const tzOffset = resolveTzOffsetMinutes(data.tzOffsetMinutes);
+    const clock = getShiftedClock(new Date(), tzOffset);
+    const localToday = clock.date;
     const canManage = userHasPermission(req.user!, 'attendance.employees.manage');
     const date = canManage ? (data.date || localToday) : localToday;
-    const nowTime = now.toTimeString().slice(0, 5);
+    const nowTime = clock.time;
 
     let emp: { id: string; user_id: string | null; branch_id: string | null; geofence_exempt: number } | null = null;
     if (data.employeeId) {
@@ -575,11 +600,12 @@ attendanceRouter.get(
           [req.tenantId],
         );
 
+    const tzOffset = resolveTzOffsetMinutes(req.query.tzOffsetMinutes);
+    const todayDate = getLocalToday(new Date(), tzOffset);
     const monthParam =
       typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
         ? req.query.month
-        : getLocalToday().slice(0, 7);
-    const todayDate = getLocalToday();
+        : todayDate.slice(0, 7);
     const yearPrefix = todayDate.slice(0, 4);
     const curMonthPrefix = todayDate.slice(0, 7);
     const startDateParam =

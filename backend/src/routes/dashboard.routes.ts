@@ -105,8 +105,17 @@ dashboardRouter.get(
       : null;
 
     // Personal Employee Workspace summary (geofence check-in/out + attendance + payslip + calendar)
-    const now = new Date();
-    const todayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const rawTz = Number(req.query.tzOffsetMinutes);
+    const defaultTz =
+      process.env.APP_TZ_OFFSET_MINUTES !== undefined && Number.isFinite(Number(process.env.APP_TZ_OFFSET_MINUTES))
+        ? Number(process.env.APP_TZ_OFFSET_MINUTES)
+        : 330; // Default IST (+05:30)
+    const tzOffset =
+      req.query.tzOffsetMinutes !== undefined && Number.isFinite(rawTz) && rawTz >= -720 && rawTz <= 840
+        ? Math.round(rawTz)
+        : defaultTz;
+    const shifted = new Date(Date.now() + tzOffset * 60_000);
+    const todayDate = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
     const monthPrefix = todayDate.slice(0, 7);
     const yearPrefix = todayDate.slice(0, 4);
 

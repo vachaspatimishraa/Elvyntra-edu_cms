@@ -30,7 +30,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
     setState(() => _loading = true);
     try {
-      final res = await ref.read(apiClientProvider).get('/dashboard/summary');
+      final res = await ref.read(apiClientProvider).get('/dashboard/summary', query: {
+        'tzOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes,
+      });
       if (mounted) setState(() { _data = res; _loading = false; });
     } catch (e) {
       if (mounted) {

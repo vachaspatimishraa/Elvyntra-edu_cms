@@ -48,12 +48,24 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
     }
   }
 
+  String _fmtClock(dynamic raw) {
+    final s = raw?.toString().trim() ?? '';
+    final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(s);
+    if (m == null) return s.isEmpty ? '-' : s;
+    final h24 = int.tryParse(m.group(1)!) ?? 0;
+    final min = m.group(2)!;
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    final h12 = h24 % 12 == 0 ? 12 : h24 % 12;
+    return '$h12:$min $period';
+  }
+
   Future<void> _loadTimeline() async {
     if (mounted) setState(() => _loadingTimeline = true);
     try {
       final res = await ref.read(apiClientProvider).get('/attendance/employees/my', query: {
         'startDate': _fmtDate(_filterStart),
         'endDate': _fmtDate(_filterEnd),
+        'tzOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes,
       });
       if (mounted) {
         setState(() {
@@ -462,18 +474,21 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
       }
       final res = await ref.read(apiClientProvider).post('/attendance/employees/check-in-out', data: {
         'action': action,
+        'tzOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes,
         if (loc.lat != null) 'lat': loc.lat,
         if (loc.lng != null) 'lng': loc.lng,
         if (loc.isMocked) 'isMocked': true,
       });
       final geo = (res['geofence'] as Map<String, dynamic>?) ?? {};
       final dist = geo['distanceMeters'];
+      final att = (res['item'] as Map<String, dynamic>?) ?? (res['attendance'] as Map<String, dynamic>?) ?? {};
+      final punchClock = action == 'check_in' ? _fmtClock(att['check_in_time']) : _fmtClock(att['check_out_time']);
       if (mounted) {
         showAppSnack(
           context,
           action == 'check_in'
-              ? 'Checked In${dist != null ? ' (${dist}m from campus)' : ''}'
-              : 'Checked Out${dist != null ? ' (${dist}m from campus)' : ''}',
+              ? 'Checked In${punchClock != '-' ? ' at $punchClock' : ''}${dist != null ? ' (${dist}m from campus)' : ''}'
+              : 'Checked Out${punchClock != '-' ? ' at $punchClock' : ''}${dist != null ? ' (${dist}m from campus)' : ''}',
         );
       }
       widget.onRefresh();
@@ -499,7 +514,10 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
               loading = true;
             });
             try {
-              final res = await ref.read(apiClientProvider).get('/attendance/employees/my', query: {'month': targetMonth});
+              final res = await ref.read(apiClientProvider).get('/attendance/employees/my', query: {
+                'month': targetMonth,
+                'tzOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes,
+              });
               if (ctx.mounted) setS(() { payload = res; loading = false; });
             } catch (e) {
               if (ctx.mounted) {
@@ -578,7 +596,7 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                                       contentPadding: EdgeInsets.zero,
                                       title: Text('${r['attendance_date']}'),
                                       subtitle: Text(
-                                        'In: ${r['check_in_time'] ?? '-'}  •  Out: ${r['check_out_time'] ?? '-'}'
+                                        'In: ${_fmtClock(r['check_in_time'])}  •  Out: ${_fmtClock(r['check_out_time'])}'
                                         '${r['check_in_distance_meters'] != null ? '  •  ${r['check_in_distance_meters']}m' : ''}',
                                       ),
                                       trailing: StatusBadge('${r['status']}'),
@@ -811,12 +829,12 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                   icon: _punching
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.login_rounded, size: 18),
-                  label: Text(checkedIn ? 'Checked In (${todayAtt?['check_in_time']})' : 'GPS Check In'),
+                  label: Text(checkedIn ? 'Checked In (${_fmtClock(todayAtt?['check_in_time'])})' : 'GPS Check In'),
                 ),
                 OutlinedButton.icon(
                   onPressed: (_punching || !checkedIn || checkedOut) ? null : () => _punch('check_out'),
                   icon: const Icon(Icons.logout_rounded, size: 18),
-                  label: Text(checkedOut ? 'Checked Out (${todayAtt?['check_out_time']})' : 'GPS Check Out'),
+                  label: Text(checkedOut ? 'Checked Out (${_fmtClock(todayAtt?['check_out_time'])})' : 'GPS Check Out'),
                 ),
                 Chip(label: Text('This Month: ${monthSum['presentDays'] ?? 0} Present (${monthSum['percentage'] ?? 0}%)')),
                 if (monthSum['leaveDays'] != null && (monthSum['leaveDays'] as num) > 0)
@@ -944,7 +962,7 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                               contentPadding: EdgeInsets.zero,
                               title: Text('${r['attendance_date']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                               subtitle: Text(
-                                'In: ${r['check_in_time'] ?? '-'}  •  Out: ${r['check_out_time'] ?? '-'}'
+                                'In: ${_fmtClock(r['check_in_time'])}  •  Out: ${_fmtClock(r['check_out_time'])}'
                                 '${r['check_in_distance_meters'] != null ? '  •  ${r['check_in_distance_meters']}m' : ''}',
                               ),
                               trailing: StatusBadge('${r['status']}'),
