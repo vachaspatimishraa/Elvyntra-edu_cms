@@ -11,11 +11,13 @@ import 'broadcast_dialog.dart';
 class EmployeeWorkspaceCard extends ConsumerStatefulWidget {
   final Map<String, dynamic> workspace;
   final VoidCallback onRefresh;
+  final bool showExpandedAttendance;
 
   const EmployeeWorkspaceCard({
     super.key,
     required this.workspace,
     required this.onRefresh,
+    this.showExpandedAttendance = false,
   });
 
   @override
@@ -24,7 +26,165 @@ class EmployeeWorkspaceCard extends ConsumerStatefulWidget {
 
 class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
   bool _punching = false;
+  bool _checkingGps = false;
   bool _uploadingNotes = false;
+  String? _geoStatusKind; // 'inside', 'outside', 'denied', 'disabled', 'error'
+  String? _geoStatusMsg;
+
+  // Timeline Attendance Filter state (defaults to current month)
+  DateTime _filterStart = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  DateTime _filterEnd = DateTime(DateTime.now().year, DateTime.now().month + 1, 0);
+  bool _loadingTimeline = false;
+  Map<String, dynamic>? _timelinePayload;
+
+  String _fmtDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showExpandedAttendance) {
+      Future.microtask(_loadTimeline);
+    }
+  }
+
+  Future<void> _loadTimeline() async {
+    if (mounted) setState(() => _loadingTimeline = true);
+    try {
+      final res = await ref.read(apiClientProvider).get('/attendance/employees/my', query: {
+        'startDate': _fmtDate(_filterStart),
+        'endDate': _fmtDate(_filterEnd),
+      });
+      if (mounted) {
+        setState(() {
+          _timelinePayload = res;
+          _loadingTimeline = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingTimeline = false);
+        showAppSnack(context, e.toString(), isError: true);
+      }
+    }
+  }
+
+  Future<void> _pickTimelineDate({required bool isStart}) async {
+    final initial = isStart ? _filterStart : _filterEnd;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(2035, 12, 31),
+    );
+    if (picked == null) return;
+    setState(() {
+      if (isStart) {
+        _filterStart = picked;
+        if (_filterEnd.isBefore(_filterStart)) _filterEnd = _filterStart;
+      } else {
+        _filterEnd = picked;
+        if (_filterStart.isAfter(_filterEnd)) _filterStart = _filterEnd;
+      }
+    });
+    await _loadTimeline();
+  }
+
+  void _applyPreset(String preset) {
+    final now = DateTime.now();
+    setState(() {
+      switch (preset) {
+        case 'this_month':
+          _filterStart = DateTime(now.year, now.month, 1);
+          _filterEnd = DateTime(now.year, now.month + 1, 0);
+          break;
+        case 'mar_dec':
+          _filterStart = DateTime(now.year, 3, 1);
+          _filterEnd = DateTime(now.year, 12, 31);
+          break;
+        case 'this_year':
+          _filterStart = DateTime(now.year, 1, 1);
+          _filterEnd = DateTime(now.year, 12, 31);
+          break;
+        case 'last_3m':
+          _filterStart = DateTime(now.year, now.month - 2, 1);
+          _filterEnd = DateTime(now.year, now.month + 1, 0);
+          break;
+      }
+    });
+    _loadTimeline();
+  }
+
+  Future<void> _verifyGpsStatus() async {
+    final geo = (widget.workspace['geofence'] as Map<String, dynamic>?) ?? {};
+    final geoEnabled = geo['enabled'] == true;
+    final campusLat = (geo['latitude'] as num?)?.toDouble();
+    final campusLng = (geo['longitude'] as num?)?.toDouble();
+    final radius = (geo['radiusMeters'] as num?)?.toDouble() ?? 150.0;
+
+    setState(() => _checkingGps = true);
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          setState(() {
+            _geoStatusKind = 'disabled';
+            _geoStatusMsg = 'GPS / Location Services are turned off. Enable location to check in.';
+          });
+        }
+        return;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          setState(() {
+            _geoStatusKind = 'denied';
+            _geoStatusMsg = perm == LocationPermission.deniedForever
+                ? 'Location permission permanently denied. Open App Settings to allow GPS.'
+                : 'Location permission denied. Allow location access to verify campus presence.';
+          });
+        }
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+      if (geoEnabled && campusLat != null && campusLng != null) {
+        final dist = Geolocator.distanceBetween(campusLat, campusLng, pos.latitude, pos.longitude);
+        final inside = dist <= radius;
+        if (mounted) {
+          setState(() {
+            _geoStatusKind = inside ? 'inside' : 'outside';
+            _geoStatusMsg = inside
+                ? 'Inside campus geofence (${dist.round()}m / ${radius.round()}m allowed). Check-in enabled!'
+                : 'Outside campus geofence (${dist.round()}m away; max ${radius.round()}m allowed). Check-in blocked.';
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _geoStatusKind = 'inside';
+            _geoStatusMsg = 'GPS ready (${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}).';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _geoStatusKind = 'error';
+          _geoStatusMsg = 'Could not read GPS location: $e';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checkingGps = false);
+    }
+  }
 
   Future<void> _openQuickUploadNotesDialog() async {
     setState(() => _uploadingNotes = true);
@@ -468,6 +628,7 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
     final geo = (widget.workspace['geofence'] as Map<String, dynamic>?) ?? {};
     final todayAtt = widget.workspace['todayAttendance'] as Map<String, dynamic>?;
     final monthSum = (widget.workspace['monthSummary'] as Map<String, dynamic>?) ?? {};
+    final yearSum = (widget.workspace['yearlySummary'] as Map<String, dynamic>?) ?? {};
     final payslip = widget.workspace['latestPayslip'] as Map<String, dynamic>?;
     final events = ((widget.workspace['upcomingEvents'] as List?) ?? []).cast<Map<String, dynamic>>();
 
@@ -570,13 +731,83 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
               ],
             ),
             const Divider(height: 22),
+            // Live Geofence Status Feedback Panel
+            if (geoEnabled && emp['geofenceExempt'] != true) ...[
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _geoStatusKind == 'inside'
+                      ? const Color(0xFF16A34A).withValues(alpha: 0.12)
+                      : (_geoStatusKind == 'outside' || _geoStatusKind == 'denied' || _geoStatusKind == 'disabled' || _geoStatusKind == 'error')
+                          ? const Color(0xFFDC2626).withValues(alpha: 0.12)
+                          : Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _geoStatusKind == 'inside'
+                        ? const Color(0xFF16A34A).withValues(alpha: 0.45)
+                        : (_geoStatusKind == 'outside' || _geoStatusKind == 'denied' || _geoStatusKind == 'disabled' || _geoStatusKind == 'error')
+                            ? const Color(0xFFDC2626).withValues(alpha: 0.45)
+                            : Theme.of(context).dividerColor,
+                  ),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Icon(
+                      _geoStatusKind == 'inside'
+                          ? Icons.verified_outlined
+                          : _geoStatusKind == 'outside'
+                              ? Icons.location_off_outlined
+                              : Icons.my_location_outlined,
+                      size: 19,
+                      color: _geoStatusKind == 'inside'
+                          ? const Color(0xFF16A34A)
+                          : (_geoStatusKind != null ? const Color(0xFFDC2626) : null),
+                    ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Text(
+                        _geoStatusMsg ??
+                            'Campus geofence active (${geo['radiusMeters'] ?? 150}m radius'
+                                '${geo['latitude'] != null && geo['longitude'] != null ? ' • ${(geo['latitude'] as num).toStringAsFixed(4)}, ${(geo['longitude'] as num).toStringAsFixed(4)}' : ''}'
+                                '). Tap "Verify GPS" before checking in.',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _checkingGps ? null : _verifyGpsStatus,
+                      icon: _checkingGps
+                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.gps_fixed, size: 15),
+                      label: Text(_checkingGps ? 'Checking...' : 'Verify GPS'),
+                    ),
+                    if (_geoStatusKind == 'disabled')
+                      TextButton.icon(
+                        onPressed: () => Geolocator.openLocationSettings(),
+                        icon: const Icon(Icons.settings_outlined, size: 16),
+                        label: const Text('Enable GPS'),
+                      ),
+                    if (_geoStatusKind == 'denied')
+                      TextButton.icon(
+                        onPressed: () => Geolocator.openAppSettings(),
+                        icon: const Icon(Icons.settings_outlined, size: 16),
+                        label: const Text('App Settings'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             Wrap(
               spacing: 12,
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FilledButton.icon(
-                  onPressed: (_punching || checkedIn) ? null : () => _punch('check_in'),
+                  onPressed: (_punching || checkedIn || _geoStatusKind == 'outside') ? null : () => _punch('check_in'),
                   icon: _punching
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.login_rounded, size: 18),
@@ -597,6 +828,132 @@ class _EmployeeWorkspaceCardState extends ConsumerState<EmployeeWorkspaceCard> {
                   ),
               ],
             ),
+            if (widget.showExpandedAttendance) ...[
+              const Divider(height: 24),
+              Text('My Attendance Summary', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 10),
+              ResponsiveKpiGrid(
+                minTileWidth: 150,
+                maxColumns: 4,
+                children: [
+                  KpiCard(
+                    title: 'This Month Present',
+                    value: '${monthSum['presentDays'] ?? 0}',
+                    subtitle: '${monthSum['percentage'] ?? 0}% rate',
+                    icon: Icons.check_circle_outline,
+                    color: const Color(0xFF16A34A),
+                  ),
+                  KpiCard(
+                    title: 'This Month Absent',
+                    value: '${monthSum['absentDays'] ?? 0}',
+                    subtitle: '${monthSum['leaveDays'] ?? 0} leaves',
+                    icon: Icons.cancel_outlined,
+                    color: const Color(0xFFDC2626),
+                  ),
+                  KpiCard(
+                    title: 'Yearly Absent (${yearSum['year'] ?? DateTime.now().year})',
+                    value: '${yearSum['absentDays'] ?? 0}',
+                    subtitle: '${yearSum['presentDays'] ?? 0} present days',
+                    icon: Icons.event_busy_outlined,
+                    color: const Color(0xFFB45309),
+                  ),
+                  KpiCard(
+                    title: 'Yearly Attendance %',
+                    value: '${yearSum['percentage'] ?? 0}%',
+                    subtitle: 'Full year rate',
+                    icon: Icons.percent_rounded,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('Attendance Timeline Filter', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _pickTimelineDate(isStart: true),
+                    icon: const Icon(Icons.date_range, size: 16),
+                    label: Text('From: ${_fmtDate(_filterStart)}'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _pickTimelineDate(isStart: false),
+                    icon: const Icon(Icons.date_range, size: 16),
+                    label: Text('To: ${_fmtDate(_filterEnd)}'),
+                  ),
+                  ActionChip(label: const Text('This Month'), onPressed: () => _applyPreset('this_month')),
+                  ActionChip(label: const Text('Mar–Dec'), onPressed: () => _applyPreset('mar_dec')),
+                  ActionChip(label: const Text('This Year'), onPressed: () => _applyPreset('this_year')),
+                  ActionChip(label: const Text('Last 3M'), onPressed: () => _applyPreset('last_3m')),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (_loadingTimeline)
+                const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
+              else if (_timelinePayload != null) ...[
+                Builder(builder: (_) {
+                  final filt = (_timelinePayload!['filteredSummary'] as Map<String, dynamic>?) ??
+                      (_timelinePayload!['summary'] as Map<String, dynamic>?) ?? {};
+                  final absDates = ((filt['absentDates'] as List?) ?? []).map((e) => e.toString()).toList();
+                  final rows = ((_timelinePayload!['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          Chip(label: Text('Present: ${filt['present'] ?? 0}')),
+                          Chip(label: Text('Absent: ${filt['absent'] ?? 0}')),
+                          Chip(label: Text('Half Day: ${filt['halfDay'] ?? 0}')),
+                          Chip(label: Text('Leave: ${filt['onLeave'] ?? 0}')),
+                          Chip(
+                            avatar: const Icon(Icons.percent_rounded, size: 15),
+                            label: Text('Attendance: ${filt['percentage'] ?? 0}%', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (absDates.isNotEmpty) ...[
+                        Text('Absent Dates (${absDates.length}):', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: Color(0xFFDC2626))),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: absDates
+                              .map((d) => Chip(
+                                    visualDensity: VisualDensity.compact,
+                                    backgroundColor: const Color(0xFFDC2626).withValues(alpha: 0.12),
+                                    label: Text(d, style: const TextStyle(fontSize: 11.5, color: Color(0xFFDC2626), fontWeight: FontWeight.w600)),
+                                  ))
+                              .toList(),
+                        ),
+                        const SizedBox(height: 8),
+                      ] else
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text('No absences recorded in this selected timeline!', style: TextStyle(fontSize: 12.5, color: Color(0xFF16A34A), fontWeight: FontWeight.w600)),
+                        ),
+                      if (rows.isEmpty)
+                        const Text('No attendance records in this date range.', style: TextStyle(fontSize: 12.5))
+                      else
+                        ...rows.take(31).map((r) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('${r['attendance_date']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                              subtitle: Text(
+                                'In: ${r['check_in_time'] ?? '-'}  •  Out: ${r['check_out_time'] ?? '-'}'
+                                '${r['check_in_distance_meters'] != null ? '  •  ${r['check_in_distance_meters']}m' : ''}',
+                              ),
+                              trailing: StatusBadge('${r['status']}'),
+                            )),
+                    ],
+                  );
+                }),
+              ],
+            ],
             if (events.isNotEmpty) ...[
               const SizedBox(height: 12),
               Wrap(

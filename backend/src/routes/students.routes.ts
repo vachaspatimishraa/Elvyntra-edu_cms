@@ -567,10 +567,20 @@ studentsRouter.delete(
         "DELETE FROM documents WHERE entity_type = 'student' AND entity_id = $1 AND organization_id = $2",
         [req.params.id, req.tenantId],
       );
+      const stuRow = await db.queryOne<{ user_id: string | null }>(
+        'SELECT user_id FROM students WHERE id = $1 AND organization_id = $2',
+        [req.params.id, req.tenantId],
+      );
       const info = await db.run('DELETE FROM students WHERE id = $1 AND organization_id = $2', [
         req.params.id,
         req.tenantId,
       ]);
+      if (stuRow?.user_id) {
+        await db.run("DELETE FROM users WHERE id = $1 AND organization_id = $2 AND role = 'student'", [
+          stuRow.user_id,
+          req.tenantId,
+        ]);
+      }
       return info.rowCount;
     });
     if (deleted === 0) throw new NotFoundError('Student not found');

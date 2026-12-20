@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
+import '../utils/pdf_opener.dart';
 
 class PdfBrandingHeader {
   final String institutionName;
@@ -440,11 +440,7 @@ class PdfGenerators {
   }) async {
     final fileName = buildReceiptFileName(receipt);
     final bytes = await buildFeeReceiptBytes(brand: brand, receipt: receipt);
-    if (usePrintDialog) {
-      await Printing.layoutPdf(name: fileName, onLayout: (_) async => bytes);
-    } else {
-      await Printing.sharePdf(bytes: bytes, filename: fileName);
-    }
+    await openPdfBytes(bytes, fileName);
   }
 
   static Future<void> printPayslip({
@@ -495,9 +491,9 @@ class PdfGenerators {
         ),
       ),
     );
-    await Printing.sharePdf(
-      bytes: await doc.save(),
-      filename: '${_safeText('${item['employee_name'] ?? 'Employee'}_Payslip_${month}_$year').replaceAll(RegExp(r'\s+'), '_')}.pdf',
+    await openPdfBytes(
+      await doc.save(),
+      '${_safeText('${item['employee_name'] ?? 'Employee'}_Payslip_${month}_$year').replaceAll(RegExp(r'\s+'), '_')}.pdf',
     );
   }
 
@@ -545,9 +541,9 @@ class PdfGenerators {
         ),
       ),
     );
-    await Printing.sharePdf(
-      bytes: await doc.save(),
-      filename: '${_safeText('${student['first_name']}_${student['last_name']}_${exam['name']}_Report_Card').replaceAll(RegExp(r'\s+'), '_')}.pdf',
+    await openPdfBytes(
+      await doc.save(),
+      '${_safeText('${student['first_name']}_${student['last_name']}_${exam['name']}_Report_Card').replaceAll(RegExp(r'\s+'), '_')}.pdf',
     );
   }
 
@@ -602,9 +598,9 @@ class PdfGenerators {
         ),
       ),
     );
-    await Printing.sharePdf(
-      bytes: await doc.save(),
-      filename: '${_safeText('${cert['student_name']}_${typeLabel}_Certificate').replaceAll(RegExp(r'\s+'), '_')}.pdf',
+    await openPdfBytes(
+      await doc.save(),
+      '${_safeText('${cert['student_name']}_${typeLabel}_Certificate').replaceAll(RegExp(r'\s+'), '_')}.pdf',
     );
   }
 
@@ -806,6 +802,6 @@ class PdfGenerators {
 
     final fileBase = _safeText('${studentName}_${admitCard['admit_card_no'] ?? 'AdmitCard'}')
         .replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
-    await Printing.sharePdf(bytes: await doc.save(), filename: '$fileBase.pdf');
+    await openPdfBytes(await doc.save(), '$fileBase.pdf');
   }
 }

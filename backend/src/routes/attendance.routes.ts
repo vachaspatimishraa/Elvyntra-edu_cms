@@ -81,6 +81,7 @@ attendanceRouter.post(
       cohortId: z.string().min(1),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       subjectId: z.string().optional().nullable(),
+      reason: z.string().max(300).optional(),
       records: z
         .array(
           z.object({
@@ -92,6 +93,17 @@ attendanceRouter.post(
         .min(1),
     });
     const data = schema.parse(req.body);
+    const todayStr = getLocalToday();
+    const isAdjustedDate = data.date !== todayStr;
+    const adjType = data.date < todayStr ? 'backdated' : data.date > todayStr ? 'future' : 'regular';
+    const trimmedReason = data.reason?.trim() || '';
+    if (isAdjustedDate && trimmedReason.length < 3) {
+      throw new AppError(
+        `A reason (min 3 characters) is required when marking ${adjType} attendance (${data.date}).`,
+        400,
+        'REASON_REQUIRED',
+      );
+    }
 
     const saved = await withTransaction(async (db) => {
       const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
@@ -112,12 +124,14 @@ attendanceRouter.post(
       const upsertSql = `
         INSERT INTO student_attendance (
           id, organization_id, session_id, cohort_id, student_id, subject_id, subject_key,
-          attendance_date, status, remarks, marked_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          attendance_date, status, remarks, adjustment_type, adjustment_reason, marked_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (organization_id, cohort_id, student_id, attendance_date, subject_key)
         DO UPDATE SET
           status = EXCLUDED.status,
           remarks = EXCLUDED.remarks,
+          adjustment_type = EXCLUDED.adjustment_type,
+          adjustment_reason = EXCLUDED.adjustment_reason,
           marked_by = EXCLUDED.marked_by
       `;
 
@@ -133,7 +147,9 @@ attendanceRouter.post(
           subjectKey,
           data.date,
           rec.status,
-          rec.remarks || null,
+          rec.remarks || (isAdjustedDate ? trimmedReason : null),
+          adjType,
+          isAdjustedDate ? trimmedReason : null,
           req.user!.id,
         ]);
       }
@@ -564,8 +580,42 @@ attendanceRouter.get(
         ? req.query.month
         : getLocalToday().slice(0, 7);
     const todayDate = getLocalToday();
+    const yearPrefix = todayDate.slice(0, 4);
+    const curMonthPrefix = todayDate.slice(0, 7);
+    const startDateParam =
+      typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
+        ? req.query.startDate
+        : null;
+    const endDateParam =
+      typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
+        ? req.query.endDate
+        : null;
 
-    const [todayRow, items] = await Promise.all([
+    const filterStart = startDateParam || `${monthParam}-01`;
+    const filterEnd = endDateParam || `${monthParam}-31`;
+
+    const summarizeRows = (rows: Array<{ attendance_date: string; status: string }>) => {
+      let present = 0;
+      let absent = 0;
+      let halfDay = 0;
+      let onLeave = 0;
+      let holiday = 0;
+      const absentDates: string[] = [];
+      for (const row of rows) {
+        if (row.status === 'present') present++;
+        else if (row.status === 'absent') {
+          absent++;
+          absentDates.push(row.attendance_date);
+        } else if (row.status === 'half_day') halfDay++;
+        else if (row.status === 'on_leave') onLeave++;
+        else if (row.status === 'holiday') holiday++;
+      }
+      const workingMarked = present + absent + halfDay + onLeave;
+      const percentage = workingMarked > 0 ? Math.round(((present + halfDay * 0.5) / workingMarked) * 1000) / 10 : 0;
+      return { present, absent, halfDay, onLeave, holiday, workingMarked, percentage, absentDates: absentDates.sort() };
+    };
+
+    const [todayRow, items, currentMonthRows, yearlyRows] = await Promise.all([
       db.queryOne(
         'SELECT * FROM employee_attendance WHERE organization_id = $1 AND employee_id = $2 AND attendance_date = $3',
         [req.tenantId, emp.id, todayDate],
@@ -584,30 +634,32 @@ attendanceRouter.get(
                 check_in_distance_meters, geofence_status, remarks,
                 COALESCE(adjustment_type, 'regular') AS adjustment_type, adjustment_reason
          FROM employee_attendance
-         WHERE organization_id = $1 AND employee_id = $2 AND substr(attendance_date, 1, 7) = $3
+         WHERE organization_id = $1 AND employee_id = $2
+           AND attendance_date >= $3 AND attendance_date <= $4
          ORDER BY attendance_date DESC`,
-        [req.tenantId, emp.id, monthParam],
+        [req.tenantId, emp.id, filterStart, filterEnd],
+      ),
+      db.query<{ attendance_date: string; status: string }>(
+        `SELECT attendance_date, status FROM employee_attendance
+         WHERE organization_id = $1 AND employee_id = $2 AND substr(attendance_date, 1, 7) = $3`,
+        [req.tenantId, emp.id, curMonthPrefix],
+      ),
+      db.query<{ attendance_date: string; status: string }>(
+        `SELECT attendance_date, status FROM employee_attendance
+         WHERE organization_id = $1 AND employee_id = $2 AND substr(attendance_date, 1, 4) = $3`,
+        [req.tenantId, emp.id, yearPrefix],
       ),
     ]);
 
-    let present = 0;
-    let absent = 0;
-    let halfDay = 0;
-    let onLeave = 0;
-    let holiday = 0;
-    for (const row of items) {
-      if (row.status === 'present') present++;
-      else if (row.status === 'absent') absent++;
-      else if (row.status === 'half_day') halfDay++;
-      else if (row.status === 'on_leave') onLeave++;
-      else if (row.status === 'holiday') holiday++;
-    }
-    const workingMarked = present + absent + halfDay + onLeave;
-    const pct = workingMarked > 0 ? Math.round(((present + halfDay * 0.5) / workingMarked) * 1000) / 10 : 0;
+    const filteredSummary = summarizeRows(items);
+    const currentMonthSummary = summarizeRows(currentMonthRows);
+    const yearlySummary = summarizeRows(yearlyRows);
 
     res.json({
       linked: true,
       month: monthParam,
+      startDate: filterStart,
+      endDate: filterEnd,
       employee: {
         ...emp,
         full_name: `${emp.first_name} ${emp.last_name}`.trim(),
@@ -624,7 +676,10 @@ attendanceRouter.get(
           }
         : null,
       today: todayRow ?? null,
-      summary: { present, absent, halfDay, onLeave, holiday, workingMarked, percentage: pct },
+      summary: filteredSummary,
+      filteredSummary: { startDate: filterStart, endDate: filterEnd, ...filteredSummary },
+      currentMonthSummary: { month: curMonthPrefix, ...currentMonthSummary },
+      yearlySummary: { year: yearPrefix, ...yearlySummary },
       items,
     });
   }),
@@ -838,8 +893,20 @@ attendanceRouter.post(
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       status: z.enum(['present', 'absent', 'late', 'half_day', 'leave', 'clear']),
       remarks: z.string().max(300).optional(),
+      reason: z.string().max(300).optional(),
     });
     const data = schema.parse(req.body);
+    const todayStr = getLocalToday();
+    const isAdjustedDate = data.date !== todayStr;
+    const adjType = data.date < todayStr ? 'backdated' : data.date > todayStr ? 'future' : 'regular';
+    const trimmedReason = data.reason?.trim() || data.remarks?.trim() || '';
+    if (data.status !== 'clear' && isAdjustedDate && trimmedReason.length < 3) {
+      throw new AppError(
+        `Confirmation reason (min 3 characters) is required for ${adjType} attendance (${data.date}).`,
+        400,
+        'REASON_REQUIRED',
+      );
+    }
     const db = getDb();
     const stu = await db.queryOne<{ id: string; session_id: string | null; program_id: string | null; cohort_id: string | null }>(
       'SELECT id, session_id, program_id, cohort_id FROM students WHERE id = $1 AND organization_id = $2',
@@ -865,15 +932,22 @@ attendanceRouter.post(
 
     if (existingCell) {
       await db.run(
-        'UPDATE student_attendance SET status = $1, remarks = $2, marked_by = $3 WHERE id = $4',
-        [data.status, data.remarks?.trim() || null, req.user!.id, existingCell.id],
+        'UPDATE student_attendance SET status = $1, remarks = $2, adjustment_type = $3, adjustment_reason = $4, marked_by = $5 WHERE id = $6',
+        [
+          data.status,
+          data.remarks?.trim() || (isAdjustedDate ? trimmedReason : null),
+          adjType,
+          isAdjustedDate ? trimmedReason : null,
+          req.user!.id,
+          existingCell.id,
+        ],
       );
     } else {
       await db.run(
         `INSERT INTO student_attendance (
            id, organization_id, session_id, cohort_id, student_id, subject_id, subject_key,
-           attendance_date, status, remarks, marked_by
-         ) VALUES ($1, $2, $3, $4, $5, NULL, '', $6, $7, $8, $9)`,
+           attendance_date, status, remarks, adjustment_type, adjustment_reason, marked_by
+         ) VALUES ($1, $2, $3, $4, $5, NULL, '', $6, $7, $8, $9, $10, $11)`,
         [
           uuidv4(),
           req.tenantId,
@@ -882,7 +956,9 @@ attendanceRouter.post(
           data.studentId,
           data.date,
           data.status,
-          data.remarks?.trim() || null,
+          data.remarks?.trim() || (isAdjustedDate ? trimmedReason : null),
+          adjType,
+          isAdjustedDate ? trimmedReason : null,
           req.user!.id,
         ],
       );

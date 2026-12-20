@@ -94,12 +94,14 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
       ]);
       final res = results[0];
       if (mounted) {
+        final rawUsers = ((res['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+        final staffOnly = rawUsers.where((u) => u['role']?.toString() != 'student').toList();
         setState(() {
-          _users = ((res['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+          _users = staffOnly;
           _programs = ((results[1]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
           _cohorts = ((results[2]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
           _subjects = ((results[3]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
-          _total = (res['total'] as int?) ?? _users.length;
+          _total = ((res['total'] as int?) ?? staffOnly.length).clamp(0, 999999);
           _totalPages = (res['totalPages'] as int?) ?? 1;
           _loading = false;
         });
@@ -294,14 +296,19 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
         if (s['can_post_notes'] == 1 || s['can_post_notes'] == true) {
           existingGroup['canPostNotes'] = true;
         }
+        if (s['is_class_teacher'] == 1 || s['is_class_teacher'] == true) {
+          existingGroup['isClassTeacher'] = true;
+        }
       } else {
+        final isCT = s['is_class_teacher'] == 1 || s['is_class_teacher'] == true;
         draftScopes.add(<String, dynamic>{
           'programId': pId,
           'cohortId': cId,
           'subjectIds': subId != null && subId.isNotEmpty ? <String>{subId} : <String>{},
-          'canManageStudents': s['can_manage_students'] == 1 || s['can_manage_students'] == true,
-          'canMarkAttendance': s['can_mark_attendance'] == 1 || s['can_mark_attendance'] == true,
-          'canPostNotes': s['can_post_notes'] == 1 || s['can_post_notes'] == true,
+          'canManageStudents': isCT || s['can_manage_students'] == 1 || s['can_manage_students'] == true,
+          'canMarkAttendance': isCT || s['can_mark_attendance'] == 1 || s['can_mark_attendance'] == true,
+          'canPostNotes': isCT || s['can_post_notes'] == 1 || s['can_post_notes'] == true,
+          'isClassTeacher': isCT,
         });
       }
     }
@@ -330,6 +337,7 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
           'canManageStudents': roleId == 'class_teacher',
           'canMarkAttendance': true,
           'canPostNotes': true,
+          'isClassTeacher': roleId == 'class_teacher',
         });
       }
     }
@@ -385,22 +393,26 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                 final cId = s['cohortId']?.toString();
                 final subIds = (s['subjectIds'] as Set<String>?) ?? const <String>{};
                 if (subIds.isEmpty) {
+                  final isCT = s['isClassTeacher'] == true;
                   teachingScopesPayload.add({
                     'programId': pId,
                     if (cId != null && cId.isNotEmpty) 'cohortId': cId,
-                    'canManageStudents': s['canManageStudents'] == true,
-                    'canMarkAttendance': s['canMarkAttendance'] == true,
-                    'canPostNotes': s['canPostNotes'] == true,
+                    'canManageStudents': isCT || s['canManageStudents'] == true,
+                    'canMarkAttendance': isCT || s['canMarkAttendance'] == true,
+                    'canPostNotes': isCT || s['canPostNotes'] == true,
+                    'isClassTeacher': isCT,
                   });
                 } else {
+                  final isCT = s['isClassTeacher'] == true;
                   for (final subId in subIds) {
                     teachingScopesPayload.add({
                       'programId': pId,
                       if (cId != null && cId.isNotEmpty) 'cohortId': cId,
                       'subjectId': subId,
-                      'canManageStudents': s['canManageStudents'] == true,
-                      'canMarkAttendance': s['canMarkAttendance'] == true,
-                      'canPostNotes': s['canPostNotes'] == true,
+                      'canManageStudents': isCT || s['canManageStudents'] == true,
+                      'canMarkAttendance': isCT || s['canMarkAttendance'] == true,
+                      'canPostNotes': isCT || s['canPostNotes'] == true,
+                      'isClassTeacher': isCT,
                     });
                   }
                 }
@@ -807,38 +819,57 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                         ],
                         if (!isFullAdmin) ...[
                           const SizedBox(height: 18),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Class & Subject Permissions (Scope)',
-                                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                                    ),
-                                    Text(
-                                      'Leave empty for org-wide access, or restrict this teacher to specific classes, sections & subjects.',
-                                      style: Theme.of(ctx).textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Class Teacher & Teaching Subjects Assignment',
+                                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  Text(
+                                    'Assign which class/section they are Class Teacher (Class Admin) of, plus any additional classes & subjects they teach.',
+                                    style: Theme.of(ctx).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: submitting || _programs.isEmpty
+                                    ? null
+                                    : () => setS(() {
+                                          draftScopes.add({
+                                            'programId': _programs.first['id']?.toString() ?? '',
+                                            'cohortId': null,
+                                            'subjectIds': <String>{},
+                                            'canManageStudents': true,
+                                            'canMarkAttendance': true,
+                                            'canPostNotes': true,
+                                            'isClassTeacher': true,
+                                          });
+                                        }),
+                                icon: const Icon(Icons.verified_outlined, size: 17),
+                                label: const Text('Assign Class Teacher'),
                               ),
                               OutlinedButton.icon(
                                 onPressed: submitting || _programs.isEmpty
                                     ? null
                                     : () => setS(() {
-                                      draftScopes.add({
-                                        'programId': _programs.first['id']?.toString() ?? '',
-                                        'cohortId': null,
-                                        'subjectIds': <String>{},
-                                        'canManageStudents': selectedRole == 'class_teacher',
-                                        'canMarkAttendance': true,
-                                        'canPostNotes': true,
-                                      });
+                                          draftScopes.add({
+                                            'programId': _programs.first['id']?.toString() ?? '',
+                                            'cohortId': null,
+                                            'subjectIds': <String>{},
+                                            'canManageStudents': false,
+                                            'canMarkAttendance': false,
+                                            'canPostNotes': true,
+                                            'isClassTeacher': false,
+                                          });
                                         }),
-                                icon: const Icon(Icons.add, size: 18),
-                                label: const Text('Add Class Scope'),
+                                icon: const Icon(Icons.menu_book_outlined, size: 17),
+                                label: const Text('Add Teaching Subject'),
                               ),
                             ],
                           ),
@@ -967,6 +998,21 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                                         spacing: 8,
                                         runSpacing: 6,
                                         children: [
+                                          FilterChip(
+                                            avatar: const Icon(Icons.verified_outlined, size: 15),
+                                            label: const Text('Class Teacher (Full Class Admin)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                            selected: scope['isClassTeacher'] == true,
+                                            onSelected: submitting
+                                                ? null
+                                                : (v) => setS(() {
+                                                      scope['isClassTeacher'] = v;
+                                                      if (v) {
+                                                        scope['canManageStudents'] = true;
+                                                        scope['canMarkAttendance'] = true;
+                                                        scope['canPostNotes'] = true;
+                                                      }
+                                                    }),
+                                          ),
                                           FilterChip(
                                             label: const Text('Manage Students', style: TextStyle(fontSize: 12)),
                                             selected: scope['canManageStudents'] == true,
@@ -1312,10 +1358,16 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                   final prog = sc['program_name']?.toString() ?? 'Class';
                   final sec = sc['cohort_name']?.toString();
                   final sub = sc['subject_name']?.toString();
-                  final parts = [prog, if (sec != null && sec.isNotEmpty) sec, if (sub != null && sub.isNotEmpty) sub];
+                  final isCT = sc['is_class_teacher'] == 1 || sc['is_class_teacher'] == true;
+                  final parts = [
+                    if (isCT) 'CT',
+                    prog,
+                    if (sec != null && sec.isNotEmpty) sec,
+                    if (sub != null && sub.isNotEmpty) sub,
+                  ];
                   return Chip(
                     visualDensity: VisualDensity.compact,
-                    avatar: const Icon(Icons.class_outlined, size: 14),
+                    avatar: Icon(isCT ? Icons.verified_outlined : Icons.class_outlined, size: 14),
                     label: Text(parts.join(' • '), style: const TextStyle(fontSize: 11.5)),
                   );
                 }),
@@ -1409,7 +1461,7 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                     final w = constraints.maxWidth;
                     return SectionHeader(
                       title: 'Users & Access',
-                      subtitle: 'Manage staff accounts, role presets, campus branches & module permissions',
+                      subtitle: 'Employees & staff accounts only — manage roles, branches & permissions (students live in Students & Docs)',
                       actions: [
                         SizedBox(
                           width: AppResponsive.filterFieldWidth(w, preferred: 220, isSearch: true),
@@ -1433,11 +1485,13 @@ class _UsersAndAccessBodyState extends ConsumerState<_UsersAndAccessBody> {
                             isDense: true,
                             decoration: const InputDecoration(labelText: 'Role Filter'),
                             items: [
-                              const DropdownMenuItem<String?>(value: null, child: Text('All Roles')),
-                              ...kRolePresets.map((p) => DropdownMenuItem<String?>(
-                                    value: p.roleId,
-                                    child: Text(p.roleId.replaceAll('_', ' '), overflow: TextOverflow.ellipsis),
-                                  )),
+                              const DropdownMenuItem<String?>(value: null, child: Text('All Staff Roles')),
+                              ...kRolePresets
+                                  .where((p) => p.roleId != 'student')
+                                  .map((p) => DropdownMenuItem<String?>(
+                                        value: p.roleId,
+                                        child: Text(p.roleId.replaceAll('_', ' '), overflow: TextOverflow.ellipsis),
+                                      )),
                             ],
                             onChanged: (v) {
                               setState(() => _roleFilter = v);

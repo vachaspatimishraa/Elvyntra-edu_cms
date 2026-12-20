@@ -13,6 +13,7 @@ import '../../features/fees/fees_screen.dart';
 import '../../features/hr/hr_screen.dart';
 import '../../features/organizations/org_integrations_screen.dart';
 import '../../features/organizations/organizations_screen.dart';
+import '../../features/profile/profile_screen.dart';
 import '../../features/student_portal/student_portal_shell.dart';
 import '../../features/students/students_screen.dart';
 import '../../features/users/users_and_access_screen.dart';
@@ -55,6 +56,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
+      GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen()),
       GoRoute(path: '/student-home', builder: (_, _) => const StudentPortalShell()),
       ShellRoute(
         builder: (_, state, child) => AppShell(

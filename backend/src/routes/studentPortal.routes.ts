@@ -314,7 +314,7 @@ studentPortalRouter.get(
          FROM exam_marks em
          JOIN exams e ON e.id = em.exam_id
          JOIN subjects sub ON sub.id = em.subject_id
-         WHERE em.organization_id = $1 AND em.student_id = $2
+         WHERE em.organization_id = $1 AND em.student_id = $2 AND COALESCE(em.status, 'published') = 'published'
          ORDER BY e.start_date DESC, sub.name ASC`,
         [req.tenantId, stu.id],
       ),
@@ -421,11 +421,62 @@ studentPortalRouter.get(
        LEFT JOIN student_resource_completions src
          ON src.resource_id = cr.id AND src.student_id = $${params.length + 1}
        WHERE ${clauses.join(' AND ')}
+         AND NOT EXISTS (
+           SELECT 1 FROM student_hidden_resources shr
+           WHERE shr.resource_id = cr.id AND shr.student_id = $${params.length + 1}
+         )
        ORDER BY cr.created_at DESC
        LIMIT 200`,
       [...params, stu.id],
     );
     res.json({ items });
+  }),
+);
+
+// Per-student delete/hide for a single homework/notes item (never affects other students)
+studentPortalRouter.delete(
+  '/classwork/:id',
+  asyncHandler(async (req, res) => {
+    const stu = await resolveOwnStudent(req);
+    const db = getDb();
+    const resource = await db.queryOne<{ id: string }>(
+      `SELECT id FROM class_resources
+       WHERE id = $1 AND organization_id = $2 AND program_id = $3
+         AND (cohort_id IS NULL OR cohort_id = $4)`,
+      [req.params.id, req.tenantId, stu.program_id || '', stu.cohort_id || ''],
+    );
+    if (!resource) throw new NotFoundError('Homework or resource not found for your class');
+    await db.run(
+      'INSERT INTO student_hidden_resources (student_id, resource_id) VALUES ($1, $2) ON CONFLICT (student_id, resource_id) DO NOTHING',
+      [stu.id, resource.id],
+    );
+    res.json({ hidden: true, resourceId: resource.id });
+  }),
+);
+
+// Per-student delete/hide ALL visible homework/notes items for this student ID only
+studentPortalRouter.delete(
+  '/classwork',
+  asyncHandler(async (req, res) => {
+    const stu = await resolveOwnStudent(req);
+    const db = getDb();
+    if (!stu.program_id) {
+      res.json({ hiddenCount: 0 });
+      return;
+    }
+    const rows = await db.query<{ id: string }>(
+      `SELECT id FROM class_resources
+       WHERE organization_id = $1 AND program_id = $2
+         AND (cohort_id IS NULL OR cohort_id = $3)`,
+      [req.tenantId, stu.program_id, stu.cohort_id || ''],
+    );
+    for (const r of rows) {
+      await db.run(
+        'INSERT INTO student_hidden_resources (student_id, resource_id) VALUES ($1, $2) ON CONFLICT (student_id, resource_id) DO NOTHING',
+        [stu.id, r.id],
+      );
+    }
+    res.json({ hiddenCount: rows.length });
   }),
 );
 
@@ -464,21 +515,87 @@ studentPortalRouter.get(
   '/notices',
   asyncHandler(async (req, res) => {
     const stu = await resolveOwnStudent(req);
-    const items = await getDb().query(
+    const db = getDb();
+    const userRow = await db.queryOne<{ notices_last_seen_at: string | null }>(
+      'SELECT notices_last_seen_at FROM users WHERE id = $1',
+      [req.user!.id],
+    );
+    const lastSeenAt = userRow?.notices_last_seen_at ?? null;
+    const items = await db.query<{ id: string; created_at: string; [key: string]: unknown }>(
       `SELECT n.id, n.title, n.body, n.audience, n.priority, n.is_pinned, n.created_at,
-              u.full_name AS published_by_name
+              u.full_name AS published_by_name, c.name AS target_cohort_name, p.name AS program_name
        FROM notices n
        LEFT JOIN users u ON u.id = n.published_by
+       LEFT JOIN academic_cohorts c ON c.id = n.target_cohort_id
+       LEFT JOIN academic_programs p ON p.id = n.program_id
        WHERE n.organization_id = $1
          AND (
            n.audience IN ('all', 'students')
            OR (n.audience = 'program' AND n.program_id = $2)
            OR (n.audience = 'cohort' AND n.target_cohort_id = $3)
          )
+         AND NOT EXISTS (
+           SELECT 1 FROM user_hidden_notices uhn
+           WHERE uhn.user_id = $4 AND uhn.notice_id = n.id
+         )
        ORDER BY n.is_pinned DESC, n.created_at DESC
        LIMIT 50`,
+      [req.tenantId, stu.program_id || '', stu.cohort_id || '', req.user!.id],
+    );
+    const unreadCount = lastSeenAt
+      ? items.filter((n) => String(n.created_at || '') > lastSeenAt).length
+      : items.length;
+    res.json({ items, unreadCount, lastSeenAt });
+  }),
+);
+
+studentPortalRouter.post(
+  '/notices/mark-seen',
+  asyncHandler(async (req, res) => {
+    const nowIso = new Date().toISOString();
+    await getDb().run('UPDATE users SET notices_last_seen_at = $1 WHERE id = $2', [nowIso, req.user!.id]);
+    res.json({ unreadCount: 0, lastSeenAt: nowIso });
+  }),
+);
+
+studentPortalRouter.delete(
+  '/notices/dismiss-all',
+  asyncHandler(async (req, res) => {
+    const stu = await resolveOwnStudent(req);
+    const db = getDb();
+    const rows = await db.query<{ id: string }>(
+      `SELECT n.id FROM notices n
+       WHERE n.organization_id = $1
+         AND (
+           n.audience IN ('all', 'students')
+           OR (n.audience = 'program' AND n.program_id = $2)
+           OR (n.audience = 'cohort' AND n.target_cohort_id = $3)
+         )`,
       [req.tenantId, stu.program_id || '', stu.cohort_id || ''],
     );
-    res.json({ items });
+    for (const r of rows) {
+      await db.run(
+        'INSERT INTO user_hidden_notices (user_id, notice_id) VALUES ($1, $2) ON CONFLICT (user_id, notice_id) DO NOTHING',
+        [req.user!.id, r.id],
+      );
+    }
+    res.json({ dismissedCount: rows.length });
+  }),
+);
+
+studentPortalRouter.delete(
+  '/notices/:id/dismiss',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const existing = await db.queryOne<{ id: string }>(
+      'SELECT id FROM notices WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Notice not found');
+    await db.run(
+      'INSERT INTO user_hidden_notices (user_id, notice_id) VALUES ($1, $2) ON CONFLICT (user_id, notice_id) DO NOTHING',
+      [req.user!.id, existing.id],
+    );
+    res.json({ dismissed: true });
   }),
 );

@@ -20,6 +20,7 @@ export interface TeachingScopeRow {
   can_manage_students: number;
   can_mark_attendance: number;
   can_post_notes: number;
+  is_class_teacher?: number;
   program_name?: string | null;
   cohort_name?: string | null;
   subject_name?: string | null;
@@ -31,19 +32,21 @@ export interface TeachingScopeContext {
 }
 
 export function scopeMatchesCapability(scope: TeachingScopeRow, capability: ScopeCapability): boolean {
+  const isCT = Number(scope.is_class_teacher) === 1;
   switch (capability) {
     case 'students_view':
-      return Number(scope.can_manage_students) === 1 || Number(scope.can_mark_attendance) === 1;
+      return isCT || Number(scope.can_manage_students) === 1 || Number(scope.can_mark_attendance) === 1 || Boolean(scope.subject_id);
     case 'students_manage':
-      return Number(scope.can_manage_students) === 1;
+      return isCT || Number(scope.can_manage_students) === 1;
     case 'attendance':
-      return Number(scope.can_mark_attendance) === 1;
+      return isCT || Number(scope.can_mark_attendance) === 1;
     case 'notes':
-      return Number(scope.can_post_notes) === 1;
+      return isCT || Number(scope.can_post_notes) === 1;
     case 'calendar':
     case 'academics':
     case 'exams':
       return (
+        isCT ||
         Number(scope.can_manage_students) === 1 ||
         Number(scope.can_mark_attendance) === 1 ||
         Number(scope.can_post_notes) === 1

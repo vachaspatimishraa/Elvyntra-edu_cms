@@ -129,6 +129,7 @@ class TeachingScopeModel {
   final bool canManageStudents;
   final bool canMarkAttendance;
   final bool canPostNotes;
+  final bool isClassTeacher;
   final String? programName;
   final String? cohortName;
   final String? subjectName;
@@ -141,20 +142,32 @@ class TeachingScopeModel {
     this.canManageStudents = false,
     this.canMarkAttendance = false,
     this.canPostNotes = false,
+    this.isClassTeacher = false,
     this.programName,
     this.cohortName,
     this.subjectName,
   });
 
+  String get displayLabel {
+    final parts = <String>[
+      programName ?? 'Class',
+      if (cohortName != null && cohortName!.isNotEmpty) cohortName!,
+      if (subjectName != null && subjectName!.isNotEmpty) subjectName!,
+    ];
+    return parts.join(' • ');
+  }
+
   factory TeachingScopeModel.fromJson(Map<String, dynamic> json) {
+    final isCT = json['isClassTeacher'] == true || json['is_class_teacher'] == 1;
     return TeachingScopeModel(
       id: json['id']?.toString() ?? '',
       programId: json['programId']?.toString() ?? json['program_id']?.toString() ?? '',
       cohortId: json['cohortId']?.toString() ?? json['cohort_id']?.toString(),
       subjectId: json['subjectId']?.toString() ?? json['subject_id']?.toString(),
-      canManageStudents: json['canManageStudents'] == true || json['can_manage_students'] == 1,
-      canMarkAttendance: json['canMarkAttendance'] == true || json['can_mark_attendance'] == 1,
-      canPostNotes: json['canPostNotes'] == true || json['can_post_notes'] == 1,
+      canManageStudents: isCT || json['canManageStudents'] == true || json['can_manage_students'] == 1,
+      canMarkAttendance: isCT || json['canMarkAttendance'] == true || json['can_mark_attendance'] == 1,
+      canPostNotes: isCT || json['canPostNotes'] == true || json['can_post_notes'] == 1,
+      isClassTeacher: isCT,
       programName: json['programName']?.toString() ?? json['program_name']?.toString(),
       cohortName: json['cohortName']?.toString() ?? json['cohort_name']?.toString(),
       subjectName: json['subjectName']?.toString() ?? json['subject_name']?.toString(),
@@ -168,6 +181,7 @@ class TeachingScopeModel {
         'canManageStudents': canManageStudents,
         'canMarkAttendance': canMarkAttendance,
         'canPostNotes': canPostNotes,
+        'isClassTeacher': isClassTeacher,
       };
 }
 

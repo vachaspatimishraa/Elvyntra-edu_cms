@@ -75,6 +75,15 @@ class ApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> delete(String path) async {
+    try {
+      final res = await _dio.delete<dynamic>(path, options: _authOptions());
+      return (res.data as Map?)?.cast<String, dynamic>() ?? {};
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   Future<Uint8List> downloadBytes(String path) async {
     try {
       final resolved = path.startsWith('/api/v1/') ? path.substring('/api/v1'.length) : path;

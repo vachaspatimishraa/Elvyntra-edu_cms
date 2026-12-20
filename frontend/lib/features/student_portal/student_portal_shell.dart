@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../shared/utils/pdf_opener.dart';
 import '../../core/auth/auth_models.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/app_config.dart';
@@ -111,7 +111,7 @@ class _StudentPortalShellState extends ConsumerState<StudentPortalShell> {
   Future<void> _openCalendarPdf() async {
     try {
       final bytes = await ref.read(apiClientProvider).downloadBytes('/student-portal/calendar/pdf');
-      await Printing.layoutPdf(onLayout: (_) async => bytes);
+      await openPdfBytes(bytes, 'Academic_Calendar.pdf');
     } catch (e) {
       if (mounted) showAppSnack(context, 'Could not load Calendar PDF: $e', isError: true);
     }
@@ -125,11 +125,7 @@ class _StudentPortalShellState extends ConsumerState<StudentPortalShell> {
       try {
         final bytes = await ref.read(apiClientProvider).downloadBytes(relPath);
         final name = item['attachment_name']?.toString() ?? 'attachment.pdf';
-        if (name.toLowerCase().endsWith('.pdf')) {
-          await Printing.layoutPdf(onLayout: (_) async => bytes, name: name);
-        } else {
-          await Printing.sharePdf(bytes: bytes, filename: name);
-        }
+        await openPdfBytes(bytes, name);
         return;
       } catch (e) {
         if (mounted) showAppSnack(context, e.toString(), isError: true);

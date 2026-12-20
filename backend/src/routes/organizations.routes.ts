@@ -787,6 +787,7 @@ const teachingScopeItemSchema = z.object({
   canManageStudents: z.boolean().default(false),
   canMarkAttendance: z.boolean().default(true),
   canPostNotes: z.boolean().default(true),
+  isClassTeacher: z.boolean().default(false),
 });
 
 async function replaceUserTeachingScopes(
@@ -805,8 +806,8 @@ async function replaceUserTeachingScopes(
     await db.run(
       `INSERT INTO user_teaching_scopes (
          id, organization_id, user_id, program_id, cohort_id, subject_id,
-         can_manage_students, can_mark_attendance, can_post_notes
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         can_manage_students, can_mark_attendance, can_post_notes, is_class_teacher
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         uuidv4(),
         organizationId,
@@ -814,9 +815,10 @@ async function replaceUserTeachingScopes(
         s.programId,
         s.cohortId || null,
         s.subjectId || null,
-        s.canManageStudents ? 1 : 0,
-        s.canMarkAttendance ? 1 : 0,
-        s.canPostNotes ? 1 : 0,
+        s.isClassTeacher || s.canManageStudents ? 1 : 0,
+        s.isClassTeacher || s.canMarkAttendance ? 1 : 0,
+        s.isClassTeacher || s.canPostNotes ? 1 : 0,
+        s.isClassTeacher ? 1 : 0,
       ],
     );
   }
@@ -884,9 +886,12 @@ organizationsRouter.get(
     const paging = parsePagination(req.query as Record<string, unknown>, 100, 500);
 
     const params: unknown[] = [req.tenantId];
-    let whereSql = 'WHERE u.organization_id = ?';
+    let whereSql = "WHERE u.organization_id = ? AND u.role != 'student'";
     if (req.user!.role !== 'super_admin') {
       whereSql += " AND u.role != 'super_admin'";
+    }
+    if (roleFilter === 'student') {
+      return res.json(buildPaginatedResponse([], 0, paging));
     }
     if (roleFilter) {
       whereSql += ' AND u.role = ?';
@@ -1068,6 +1073,9 @@ organizationsRouter.patch(
       req.params.id,
       req.tenantId,
     ]);
+    if (existing?.role === 'student') {
+      throw new ForbiddenError('Student accounts are managed strictly in Students & Docs, not Users & Access');
+    }
     if (!existing) throw new NotFoundError('User not found in organization');
     assertActorCanTouchUser(req.user!, existing.role);
 
@@ -1186,6 +1194,9 @@ organizationsRouter.post(
     if (req.user!.role !== 'super_admin' && target.organization_id !== req.tenantId) {
       throw new NotFoundError('User not found in organization');
     }
+    if (target.role === 'student') {
+      throw new ForbiddenError('Student passwords must be managed in Students & Docs');
+    }
     assertActorCanTouchUser(req.user!, target.role);
 
     const isSelf = target.id === req.user!.id;
@@ -1234,6 +1245,9 @@ organizationsRouter.delete(
     );
 
     if (!target) throw new NotFoundError('User not found in organization');
+    if (target.role === 'student') {
+      throw new ForbiddenError('Student accounts must be deleted from Students & Docs');
+    }
     if (target.id === req.user!.id) {
       throw new AppError('You cannot delete your own signed-in account', 400, 'CANNOT_DELETE_SELF');
     }

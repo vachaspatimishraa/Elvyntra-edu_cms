@@ -108,6 +108,7 @@ dashboardRouter.get(
     const now = new Date();
     const todayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const monthPrefix = todayDate.slice(0, 7);
+    const yearPrefix = todayDate.slice(0, 4);
 
     const linkedEmployee = await db.queryOne<{
       id: string;
@@ -126,7 +127,7 @@ dashboardRouter.get(
 
     let myWorkspace: Record<string, unknown> | null = null;
     if (linkedEmployee) {
-      const [branch, todayAtt, monthAttRows, latestPayslip, upcomingEvents, recentNotices] = await Promise.all([
+      const [branch, todayAtt, monthAttRows, yearAttRows, latestPayslip, upcomingEvents, recentNotices] = await Promise.all([
         linkedEmployee.branch_id
           ? db.queryOne<{
               id: string;
@@ -154,10 +155,15 @@ dashboardRouter.get(
           'SELECT * FROM employee_attendance WHERE organization_id = $1 AND employee_id = $2 AND attendance_date = $3',
           [orgId, linkedEmployee.id, todayDate],
         ),
-        db.query<{ status: string }>(
-          `SELECT status FROM employee_attendance
+        db.query<{ attendance_date: string; status: string }>(
+          `SELECT attendance_date, status FROM employee_attendance
            WHERE organization_id = $1 AND employee_id = $2 AND substr(attendance_date, 1, 7) = $3`,
           [orgId, linkedEmployee.id, monthPrefix],
+        ),
+        db.query<{ attendance_date: string; status: string }>(
+          `SELECT attendance_date, status FROM employee_attendance
+           WHERE organization_id = $1 AND employee_id = $2 AND substr(attendance_date, 1, 4) = $3`,
+          [orgId, linkedEmployee.id, yearPrefix],
         ),
         db.queryOne(
           `SELECT pi.net_pay, pi.gross_pay, pr.month, pr.year, pr.status AS run_status
@@ -183,18 +189,26 @@ dashboardRouter.get(
         ),
       ]);
 
-      let presentDays = 0;
-      let absentDays = 0;
-      let halfDays = 0;
-      let leaveDays = 0;
-      for (const r of monthAttRows) {
-        if (r.status === 'present') presentDays++;
-        else if (r.status === 'absent') absentDays++;
-        else if (r.status === 'half_day') halfDays++;
-        else if (r.status === 'on_leave') leaveDays++;
-      }
-      const marked = presentDays + absentDays + halfDays + leaveDays;
-      const pct = marked > 0 ? Math.round(((presentDays + halfDays * 0.5) / marked) * 1000) / 10 : 0;
+      const summarize = (rows: Array<{ attendance_date: string; status: string }>) => {
+        let presentDays = 0;
+        let absentDays = 0;
+        let halfDays = 0;
+        let leaveDays = 0;
+        const absentDates: string[] = [];
+        for (const r of rows) {
+          if (r.status === 'present') presentDays++;
+          else if (r.status === 'absent') {
+            absentDays++;
+            absentDates.push(r.attendance_date);
+          } else if (r.status === 'half_day') halfDays++;
+          else if (r.status === 'on_leave') leaveDays++;
+        }
+        const marked = presentDays + absentDays + halfDays + leaveDays;
+        const percentage = marked > 0 ? Math.round(((presentDays + halfDays * 0.5) / marked) * 1000) / 10 : 0;
+        return { presentDays, absentDays, halfDays, leaveDays, percentage, absentDates: absentDates.sort() };
+      };
+      const monthStats = summarize(monthAttRows);
+      const yearStats = summarize(yearAttRows);
 
       myWorkspace = {
         employee: {
@@ -218,11 +232,11 @@ dashboardRouter.get(
         todayAttendance: todayAtt ?? null,
         monthSummary: {
           month: monthPrefix,
-          presentDays,
-          absentDays,
-          halfDays,
-          leaveDays,
-          percentage: pct,
+          ...monthStats,
+        },
+        yearlySummary: {
+          year: yearPrefix,
+          ...yearStats,
         },
         latestPayslip: latestPayslip ?? null,
         upcomingEvents,
@@ -232,33 +246,48 @@ dashboardRouter.get(
 
     const scopeCtx = await getUserTeachingScopes(db, orgId, user.id, user.role);
 
+    const employeeOnlyDashboard = !isAdmin;
     res.json({
+      employeeOnlyDashboard,
       visibility: {
-        students: canStudents,
-        admissions: canAdmissions,
-        employees: canEmployees,
-        fees: canFees,
-        documents: canDocs,
-        studentAttendance: canStudentAtt,
-        employeeAttendance: canEmployeeAtt,
+        students: !employeeOnlyDashboard && canStudents,
+        admissions: !employeeOnlyDashboard && canAdmissions,
+        employees: !employeeOnlyDashboard && canEmployees,
+        fees: !employeeOnlyDashboard && canFees,
+        documents: !employeeOnlyDashboard && canDocs,
+        studentAttendance: !employeeOnlyDashboard && canStudentAtt,
+        employeeAttendance: !employeeOnlyDashboard && canEmployeeAtt,
       },
-      kpis: {
-        activeStudents,
-        activeEmployees,
-        feeBilled: feeTotals ? feeTotals.total_billed : null,
-        feeCollected: feeTotals ? feeTotals.total_collected : null,
-        feePending: feeTotals ? feeTotals.total_pending : null,
-        openInquiries,
-        pendingDocuments: pendingDocs,
-        pendingLeaves,
-        studentAttendanceToday: studentAttToday
-          ? { marked: studentAttToday.marked, present: studentAttToday.present || 0 }
-          : null,
-        employeeAttendanceToday: empAttToday
-          ? { marked: empAttToday.marked, present: empAttToday.present || 0 }
-          : null,
-      },
-      admissionFunnel: inquiries,
+      kpis: employeeOnlyDashboard
+        ? {
+            activeStudents: null,
+            activeEmployees: null,
+            feeBilled: null,
+            feeCollected: null,
+            feePending: null,
+            openInquiries: null,
+            pendingDocuments: null,
+            pendingLeaves: null,
+            studentAttendanceToday: null,
+            employeeAttendanceToday: null,
+          }
+        : {
+            activeStudents,
+            activeEmployees,
+            feeBilled: feeTotals ? feeTotals.total_billed : null,
+            feeCollected: feeTotals ? feeTotals.total_collected : null,
+            feePending: feeTotals ? feeTotals.total_pending : null,
+            openInquiries,
+            pendingDocuments: pendingDocs,
+            pendingLeaves,
+            studentAttendanceToday: studentAttToday
+              ? { marked: studentAttToday.marked, present: studentAttToday.present || 0 }
+              : null,
+            employeeAttendanceToday: empAttToday
+              ? { marked: empAttToday.marked, present: empAttToday.present || 0 }
+              : null,
+          },
+      admissionFunnel: employeeOnlyDashboard ? [] : inquiries,
       myWorkspace,
       isClassScoped: scopeCtx.isScoped,
       teachingScopes: scopeCtx.scopes,

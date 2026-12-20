@@ -30,6 +30,26 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS modules_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS notices_last_seen_at TEXT;
+
+    ALTER TABLE student_attendance ADD COLUMN IF NOT EXISTS adjustment_type TEXT NOT NULL DEFAULT 'regular';
+    ALTER TABLE student_attendance ADD COLUMN IF NOT EXISTS adjustment_reason TEXT;
+
+    ALTER TABLE user_teaching_scopes ADD COLUMN IF NOT EXISTS is_class_teacher INTEGER NOT NULL DEFAULT 0;
+
+    CREATE TABLE IF NOT EXISTS user_hidden_notices (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      notice_id TEXT NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+      hidden_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+      PRIMARY KEY (user_id, notice_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS student_hidden_resources (
+      student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      resource_id TEXT NOT NULL REFERENCES class_resources(id) ON DELETE CASCADE,
+      hidden_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+      PRIMARY KEY (student_id, resource_id)
+    );
 
     ALTER TABLE students ADD COLUMN IF NOT EXISTS academic_year TEXT;
     ALTER TABLE students ADD COLUMN IF NOT EXISTS semester TEXT;
@@ -66,6 +86,7 @@ export async function runMigrations(db: DbClient = getDb()): Promise<void> {
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS public_portal_enabled INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS student_app_name TEXT;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS student_app_logo_path TEXT;
+    ALTER TABLE exam_marks ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'published';
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS upi_id TEXT;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS upi_payee_name TEXT;
     ALTER TABLE organizations ADD COLUMN IF NOT EXISTS payment_gateway_provider TEXT NOT NULL DEFAULT 'none';

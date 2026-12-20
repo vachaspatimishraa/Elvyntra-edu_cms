@@ -25,16 +25,91 @@ function canSeeFeeReminders(user: Express.Request['user']): boolean {
 communicationsRouter.get(
   '/notices',
   asyncHandler(async (req, res) => {
-    const items = await getDb().query(
-      `SELECT n.*, u.full_name AS published_by_name, c.name AS target_cohort_name
+    const db = getDb();
+    const userRow = await db.queryOne<{ notices_last_seen_at: string | null }>(
+      'SELECT notices_last_seen_at FROM users WHERE id = $1',
+      [req.user!.id],
+    );
+    const lastSeenAt = userRow?.notices_last_seen_at ?? null;
+    const isAdmin = isAdminRole(req.user!.role);
+
+    const items = await db.query<{
+      id: string;
+      created_at: string;
+      audience: string;
+      published_by: string | null;
+      [key: string]: unknown;
+    }>(
+      `SELECT n.*, u.full_name AS published_by_name, c.name AS target_cohort_name, p.name AS program_name
        FROM notices n
        LEFT JOIN users u ON u.id = n.published_by
        LEFT JOIN academic_cohorts c ON c.id = n.target_cohort_id
+       LEFT JOIN academic_programs p ON p.id = n.program_id
        WHERE n.organization_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM user_hidden_notices uhn
+           WHERE uhn.user_id = $2 AND uhn.notice_id = n.id
+         )
+         ${
+           isAdmin
+             ? ''
+             : "AND (n.audience IN ('all', 'employees') OR n.published_by = $2)"
+         }
        ORDER BY n.is_pinned DESC, n.created_at DESC`,
-      [req.tenantId],
+      [req.tenantId, req.user!.id],
     );
-    res.json({ items });
+    const unreadCount = lastSeenAt
+      ? items.filter((n) => String(n.created_at || '') > lastSeenAt && n.published_by !== req.user!.id).length
+      : items.filter((n) => n.published_by !== req.user!.id).length;
+
+    res.json({ items, unreadCount, lastSeenAt });
+  }),
+);
+
+communicationsRouter.post(
+  '/notices/mark-seen',
+  asyncHandler(async (req, res) => {
+    const nowIso = new Date().toISOString();
+    await getDb().run('UPDATE users SET notices_last_seen_at = $1 WHERE id = $2', [nowIso, req.user!.id]);
+    res.json({ unreadCount: 0, lastSeenAt: nowIso });
+  }),
+);
+
+communicationsRouter.delete(
+  '/notices/dismiss-all',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const isAdmin = isAdminRole(req.user!.role);
+    const rows = await db.query<{ id: string }>(
+      `SELECT n.id FROM notices n
+       WHERE n.organization_id = $1
+         ${isAdmin ? '' : "AND (n.audience IN ('all', 'employees') OR n.published_by = $2)"}`,
+      isAdmin ? [req.tenantId] : [req.tenantId, req.user!.id],
+    );
+    for (const r of rows) {
+      await db.run(
+        'INSERT INTO user_hidden_notices (user_id, notice_id) VALUES ($1, $2) ON CONFLICT (user_id, notice_id) DO NOTHING',
+        [req.user!.id, r.id],
+      );
+    }
+    res.json({ dismissedCount: rows.length });
+  }),
+);
+
+communicationsRouter.delete(
+  '/notices/:id/dismiss',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const existing = await db.queryOne<{ id: string }>(
+      'SELECT id FROM notices WHERE id = $1 AND organization_id = $2',
+      [req.params.id, req.tenantId],
+    );
+    if (!existing) throw new NotFoundError('Notice not found');
+    await db.run(
+      'INSERT INTO user_hidden_notices (user_id, notice_id) VALUES ($1, $2) ON CONFLICT (user_id, notice_id) DO NOTHING',
+      [req.user!.id, existing.id],
+    );
+    res.json({ dismissed: true });
   }),
 );
 

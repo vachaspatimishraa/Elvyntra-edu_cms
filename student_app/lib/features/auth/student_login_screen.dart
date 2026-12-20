@@ -47,106 +47,6 @@ class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
     }
   }
 
-  Future<void> _openForgotPasswordDialog() async {
-    final emailCtrl = TextEditingController(text: _idCtrl.text.contains('@') ? _idCtrl.text.trim() : '');
-    final otpCtrl = TextEditingController();
-    final newPassCtrl = TextEditingController();
-    bool otpSent = false;
-    bool busy = false;
-    String? inlineError;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('Reset Student Password'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: emailCtrl,
-                  enabled: !otpSent && !busy,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Registered Email *', border: OutlineInputBorder()),
-                ),
-                if (otpSent) ...[
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: otpCtrl,
-                    enabled: !busy,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: '6-Digit OTP *', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: newPassCtrl,
-                    enabled: !busy,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'New Password (min 6 chars) *', border: OutlineInputBorder()),
-                  ),
-                ],
-                if (inlineError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(inlineError!, style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 12.5)),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      final api = ref.read(apiClientProvider);
-                      setS(() {
-                        busy = true;
-                        inlineError = null;
-                      });
-                      try {
-                        if (!otpSent) {
-                          await api.post('/auth/forgot-password', data: {'email': emailCtrl.text.trim()});
-                          if (ctx.mounted) {
-                            setS(() {
-                              otpSent = true;
-                              busy = false;
-                            });
-                          }
-                        } else {
-                          await api.post('/auth/reset-password', data: {
-                            'email': emailCtrl.text.trim(),
-                            'otp': otpCtrl.text.trim(),
-                            'newPassword': newPassCtrl.text,
-                          });
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Password reset successful! Sign in with your new password.')),
-                            );
-                          }
-                        }
-                      } catch (e) {
-                        if (ctx.mounted) {
-                          setS(() {
-                            busy = false;
-                            inlineError = e.toString().replaceFirst('Exception: ', '');
-                          });
-                        }
-                      }
-                    },
-              child: Text(otpSent ? 'Reset Password' : 'Send OTP'),
-            ),
-          ],
-        ),
-      ),
-    );
-    emailCtrl.dispose();
-    otpCtrl.dispose();
-    newPassCtrl.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(studentAuthProvider);
@@ -230,14 +130,7 @@ class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
                           : const Icon(Icons.login_rounded),
                       label: Text(_submitting ? 'Signing In...' : 'Sign In to Student App'),
                     ),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      key: const Key('student_forgot_password'),
-                      onPressed: _submitting ? null : _openForgotPasswordDialog,
-                      icon: const Icon(Icons.lock_reset_outlined, size: 18),
-                      label: const Text('Forgot / Reset Password?'),
-                    ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 12),
                     Text(
                       'Powered by Elvyntra',
                       textAlign: TextAlign.center,

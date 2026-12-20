@@ -366,6 +366,8 @@ CREATE TABLE IF NOT EXISTS student_attendance (
   attendance_date TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('present', 'absent', 'late', 'half_day', 'leave', 'excused')),
   remarks TEXT,
+  adjustment_type TEXT NOT NULL DEFAULT 'regular',
+  adjustment_reason TEXT,
   alert_sent INTEGER NOT NULL DEFAULT 0,
   marked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
@@ -729,6 +731,7 @@ CREATE TABLE IF NOT EXISTS exam_marks (
   is_absent INTEGER NOT NULL DEFAULT 0,
   grade TEXT,
   remarks TEXT,
+  status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published')),
   entered_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
   updated_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
@@ -752,7 +755,22 @@ CREATE TABLE IF NOT EXISTS user_teaching_scopes (
   can_manage_students INTEGER NOT NULL DEFAULT 0,
   can_mark_attendance INTEGER NOT NULL DEFAULT 1,
   can_post_notes INTEGER NOT NULL DEFAULT 1,
+  is_class_teacher INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+);
+
+CREATE TABLE IF NOT EXISTS user_hidden_notices (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  notice_id TEXT NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+  hidden_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  PRIMARY KEY (user_id, notice_id)
+);
+
+CREATE TABLE IF NOT EXISTS student_hidden_resources (
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  resource_id TEXT NOT NULL REFERENCES class_resources(id) ON DELETE CASCADE,
+  hidden_at TEXT NOT NULL DEFAULT (TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+  PRIMARY KEY (student_id, resource_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_teaching_scopes_user ON user_teaching_scopes(organization_id, user_id, program_id);

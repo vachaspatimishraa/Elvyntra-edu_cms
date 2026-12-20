@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/auth/active_scope_provider.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/date_time_picker_fields.dart';
 import '../../shared/widgets/pdf_generators.dart';
 import '../../shared/widgets/ui_kit.dart';
+import 'widgets/results_tab.dart';
 
 const Map<String, String> kExamTypeLabels = {
   'half_yearly': 'Half Yearly',
@@ -50,7 +52,11 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
+    final activeScope = ref.read(activeTeachingScopeProvider);
+    if (activeScope != null) {
+      _filterProgramId = activeScope.programId;
+    }
     _load();
   }
 
@@ -734,8 +740,8 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
                   if (mounted) showAppSnack(context, e.toString(), isError: true);
                 }
               },
-              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-              label: const Text('Print / PDF'),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open PDF'),
             ),
           ],
         ),
@@ -749,6 +755,12 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
   Widget build(BuildContext context) {
     ref.listen(authProvider.select((s) => s.activeOrg?.id), (prev, next) {
       if (prev != next) _load();
+    });
+    ref.listen(activeTeachingScopeProvider, (prev, next) {
+      if (prev?.id != next?.id) {
+        setState(() => _filterProgramId = next?.programId);
+        _load();
+      }
     });
 
     final auth = ref.watch(authProvider);
@@ -800,6 +812,7 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
             Tab(text: 'Exams (Class / Year Wise)'),
             Tab(text: 'Exam Timetable (Date & Time)'),
             Tab(text: 'Admit Cards'),
+            Tab(text: 'Results & Marks'),
           ],
         ),
         const SizedBox(height: 12),
@@ -894,6 +907,14 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
                                                 },
                                                 icon: const Icon(Icons.badge_outlined, size: 16),
                                                 label: const Text('Admit Cards'),
+                                              ),
+                                              FilledButton.tonalIcon(
+                                                onPressed: () {
+                                                  setState(() => _selectedExamId = ex['id'].toString());
+                                                  _tabs.animateTo(3);
+                                                },
+                                                icon: const Icon(Icons.assessment_outlined, size: 16),
+                                                label: const Text('Results / Marks'),
                                               ),
                                               if (canManageExams)
                                                 IconButton(
@@ -1213,6 +1234,19 @@ class _ExamsScreenState extends ConsumerState<ExamsScreen> with SingleTickerProv
                           onPageChanged: (p) => _loadAdmitCards(page: p),
                         ),
                       ],
+                    ),
+
+                    // Tab 4: Results & Teacher Marks Entry
+                    ExamResultsTab(
+                      exams: _exams,
+                      programs: _programs,
+                      cohorts: _cohorts,
+                      subjects: _subjects,
+                      initialExamId: _selectedExamId,
+                      canPostMarks: user?.canManageExams == true ||
+                          user?.canManageAcademics == true ||
+                          user?.canManageClasswork == true ||
+                          ref.watch(authProvider).teachingScopes.isNotEmpty,
                     ),
                   ],
                 ),

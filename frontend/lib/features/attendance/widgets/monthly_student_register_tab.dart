@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/auth/active_scope_provider.dart';
 import '../../../core/auth/auth_provider.dart';
 import '../../../shared/widgets/ui_kit.dart';
 
@@ -24,6 +25,9 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
   String? _cohortId;
   bool _loading = false;
   bool _busyBulk = false;
+  bool _showQuickMark = true;
+  String? _lastSavedBanner;
+  final Set<String> _savingKeys = {};
   Map<String, dynamic> _register = {};
 
   @override
@@ -78,15 +82,135 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
     }
   }
 
+  Future<String?> _promptAdjustmentReason(String studentName, String dateStr, String status, {required bool isFuture}) async {
+    final reasonCtrl = TextEditingController();
+    String? err;
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          insetPadding: AppResponsive.dialogInsetPadding(ctx),
+          title: Row(
+            children: [
+              Icon(isFuture ? Icons.event_outlined : Icons.history_outlined, size: 22),
+              const SizedBox(width: 8),
+              Expanded(child: Text(isFuture ? 'Confirm Future Attendance' : 'Confirm Back-Dated Attendance')),
+            ],
+          ),
+          content: AppResponsive.alertContent(
+            ctx,
+            maxWidth: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'You are marking "$studentName" as ${status.toUpperCase()} for $dateStr (${isFuture ? 'future date' : 'past date'}). Please confirm and enter a reason.',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: reasonCtrl,
+                  maxLines: 2,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Reason *',
+                    hintText: isFuture ? 'e.g. Pre-approved leave notice' : 'e.g. Medical certificate / correction',
+                    errorText: err,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final text = reasonCtrl.text.trim();
+                if (text.length < 3) {
+                  setS(() => err = 'Enter a reason (at least 3 characters).');
+                  return;
+                }
+                Navigator.pop(ctx, text);
+              },
+              child: const Text('Confirm & Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    reasonCtrl.dispose();
+    return res;
+  }
+
   Future<void> _setCell(String studentId, String dateStr, String status) async {
+    final dayNum = dateStr.split('-').last.replaceFirst(RegExp(r'^0'), '');
+    final cellKey = '$studentId:$dateStr';
+    final students = ((_register['students'] as List?) ?? []).cast<Map<String, dynamic>>();
+    Map<String, dynamic>? targetStu;
+    for (final s in students) {
+      if ('${s['id']}' == studentId) {
+        targetStu = s;
+        break;
+      }
+    }
+    final todayStr = _register['today']?.toString() ??
+        '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
+
+    String? adjustmentReason;
+    if (status != 'clear' && dateStr != todayStr) {
+      final isFuture = dateStr.compareTo(todayStr) > 0;
+      adjustmentReason = await _promptAdjustmentReason(
+        '${targetStu?['fullName'] ?? 'Student'}',
+        dateStr,
+        status,
+        isFuture: isFuture,
+      );
+      if (adjustmentReason == null) return;
+    }
+
+    final daysMap = (targetStu?['days'] as Map<String, dynamic>?);
+    final prevVal = daysMap?[dayNum];
+
+    // Optimistic instant update for low-friction rapid marking
+    if (daysMap != null) {
+      setState(() {
+        _savingKeys.add(cellKey);
+        if (status == 'clear') {
+          daysMap.remove(dayNum);
+        } else {
+          daysMap[dayNum] = status;
+        }
+      });
+    }
+
     try {
       await ref.read(apiClientProvider).post('/attendance/students/cell', data: {
         'studentId': studentId,
         'date': dateStr,
         'status': status,
+        if (adjustmentReason != null) 'reason': adjustmentReason,
       });
-      await _loadRegister();
+      if (mounted) {
+        setState(() {
+          _savingKeys.remove(cellKey);
+          _lastSavedBanner = adjustmentReason != null
+              ? 'Saved ${status.toUpperCase()} ($dateStr • Reason recorded)'
+              : 'Saved ${status.toUpperCase()} ($dateStr)';
+        });
+      }
     } catch (e) {
+      // Revert on failure
+      if (daysMap != null) {
+        setState(() {
+          _savingKeys.remove(cellKey);
+          if (prevVal == null) {
+            daysMap.remove(dayNum);
+          } else {
+            daysMap[dayNum] = prevVal;
+          }
+        });
+      }
       if (mounted) showAppSnack(context, e.toString(), isError: true);
     }
   }
@@ -164,6 +288,15 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(activeTeachingScopeProvider, (prev, next) {
+      if (prev?.id != next?.id && next != null) {
+        setState(() {
+          _programId = next.programId;
+          _cohortId = next.cohortId;
+        });
+        _loadRegister();
+      }
+    });
     final days = ((_register['days'] as List?) ?? []).cast<Map<String, dynamic>>();
     final students = ((_register['students'] as List?) ?? []).cast<Map<String, dynamic>>();
     final monthSummary = (_register['monthSummary'] as Map<String, dynamic>?) ?? {};
@@ -254,6 +387,12 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
                   ),
                 ),
                 if (widget.canMark) ...[
+                  FilterChip(
+                    selected: _showQuickMark,
+                    avatar: const Icon(Icons.flash_on_outlined, size: 16),
+                    label: const Text('Today Quick-Mark'),
+                    onSelected: (v) => setState(() => _showQuickMark = v),
+                  ),
                   FilledButton.tonalIcon(
                     onPressed: _busyBulk ? null : _markTodayAllPresent,
                     icon: const Icon(Icons.done_all, size: 18),
@@ -265,6 +404,12 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
                     label: const Text('Send Absentee WhatsApp'),
                   ),
                 ],
+                if (_lastSavedBanner != null)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.check_circle_outline, size: 15, color: Color(0xFF16A34A)),
+                    label: Text(_lastSavedBanner!, style: const TextStyle(fontSize: 11.5)),
+                  ),
               ],
             ),
           ),
@@ -305,7 +450,93 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
           const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
         else if (students.isEmpty)
           const EmptyState(icon: Icons.grid_on_outlined, message: 'No active students found in this class.')
-        else
+        else ...[
+          if (widget.canMark && _showQuickMark && todayStr.isNotEmpty) ...[
+            Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.flash_on_outlined, size: 18),
+                        const SizedBox(width: 6),
+                        Text('Fast Today Register — $todayStr', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                        const Spacer(),
+                        if (_savingKeys.isNotEmpty)
+                          const Text('Saving...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ...students.map((s) {
+                      final dayKey = todayStr.split('-').last.replaceFirst(RegExp(r'^0'), '');
+                      final dayMap = (s['days'] as Map<String, dynamic>?) ?? {};
+                      final cur = dayMap[dayKey]?.toString() ?? '';
+                      return Container(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        decoration: BoxDecoration(
+                          border: Border(top: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.35))),
+                        ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(minWidth: 160, maxWidth: 260),
+                              child: Text(
+                                '${s['fullName']} (${s['rollNumber'] ?? s['admissionNumber']})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                            ),
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                for (final opt in const [
+                                  ('present', 'P', Color(0xFF166534), Color(0xFFDCFCE7)),
+                                  ('absent', 'A', Color(0xFF991B1B), Color(0xFFFEE2E2)),
+                                  ('leave', 'L', Color(0xFF92400E), Color(0xFFFEF3C7)),
+                                  ('late', 'Lt', Color(0xFF5B21B6), Color(0xFFEDE9FE)),
+                                ])
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () => _setCell('${s['id']}', todayStr, opt.$1),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: cur == opt.$1 ? opt.$4 : Theme.of(context).colorScheme.surfaceContainer,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: cur == opt.$1 ? opt.$3 : Theme.of(context).dividerColor,
+                                          width: cur == opt.$1 ? 1.5 : 1,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        opt.$2,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12,
+                                          color: cur == opt.$1 ? opt.$3 : Theme.of(context).colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+          ],
           Card(
             child: Padding(
               padding: const EdgeInsets.all(10),
@@ -494,6 +725,7 @@ class _MonthlyStudentRegisterTabState extends ConsumerState<MonthlyStudentRegist
               ),
             ),
           ),
+        ],
       ],
     );
   }

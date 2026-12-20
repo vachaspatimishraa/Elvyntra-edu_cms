@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
+import '../../../shared/utils/pdf_opener.dart';
+import '../../../core/auth/active_scope_provider.dart';
 import '../../../core/auth/auth_provider.dart';
 import '../../../shared/widgets/date_time_picker_fields.dart';
 import '../../../shared/widgets/ui_kit.dart';
@@ -41,6 +42,8 @@ class _AcademicCalendarTabState extends ConsumerState<AcademicCalendarTab> {
   @override
   void initState() {
     super.initState();
+    final scope = ref.read(activeTeachingScopeProvider);
+    if (scope != null) _filterProgramId = scope.programId;
     Future.microtask(_load);
   }
 
@@ -68,7 +71,7 @@ class _AcademicCalendarTabState extends ConsumerState<AcademicCalendarTab> {
   Future<void> _downloadPdf() async {
     try {
       final bytes = await ref.read(apiClientProvider).downloadBytes('/academics/calendar/pdf');
-      await Printing.layoutPdf(onLayout: (_) async => bytes, name: 'Academic_Calendar.pdf');
+      await openPdfBytes(bytes, 'Academic_Calendar.pdf');
     } catch (e) {
       if (mounted) showAppSnack(context, 'Failed to download PDF: $e', isError: true);
     }
@@ -358,15 +361,20 @@ class _ClassworkNotesTabState extends ConsumerState<ClassworkNotesTab> {
   @override
   void initState() {
     super.initState();
+    final scope = ref.read(activeTeachingScopeProvider);
+    if (scope != null) _programFilter = scope.programId;
     Future.microtask(_load);
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
+      final scope = ref.read(activeTeachingScopeProvider);
       final res = await ref.read(apiClientProvider).get('/academics/classwork', query: {
         if (_programFilter != null) 'programId': _programFilter,
         if (_typeFilter != null) 'resourceType': _typeFilter,
+        if (scope?.cohortId != null) 'cohortId': scope!.cohortId,
+        if (scope?.subjectId != null) 'subjectId': scope!.subjectId,
       });
       if (mounted) {
         setState(() {
@@ -585,6 +593,12 @@ class _ClassworkNotesTabState extends ConsumerState<ClassworkNotesTab> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(activeTeachingScopeProvider, (prev, next) {
+      if (prev?.id != next?.id) {
+        setState(() => _programFilter = next?.programId);
+        _load();
+      }
+    });
     final canManage = ref.watch(authProvider).user?.canManageClasswork == true;
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),

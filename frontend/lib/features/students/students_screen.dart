@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/auth/active_scope_provider.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../shared/widgets/ui_kit.dart';
 import 'widgets/student_dialogs.dart';
@@ -27,6 +28,11 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
   @override
   void initState() {
     super.initState();
+    final activeScope = ref.read(activeTeachingScopeProvider);
+    if (activeScope != null) {
+      _filterProgramId = activeScope.programId;
+      _filterCohortId = activeScope.cohortId;
+    }
     _load();
   }
 
@@ -78,6 +84,15 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
   Widget build(BuildContext context) {
     ref.listen<String?>(authProvider.select((s) => s.activeOrg?.id), (prev, next) {
       if (prev != next) _load(page: 1);
+    });
+    ref.listen(activeTeachingScopeProvider, (prev, next) {
+      if (prev?.id != next?.id) {
+        setState(() {
+          _filterProgramId = next?.programId;
+          _filterCohortId = next?.cohortId;
+        });
+        _load(page: 1);
+      }
     });
     final auth = ref.watch(authProvider);
     final canManage = auth.user?.canManageStudents == true;
@@ -262,6 +277,18 @@ class _StudentsScreenState extends ConsumerState<StudentsScreen> {
                           style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w700)),
                     StatusBadge('${s['status']}'),
                     if (canManage) ...[
+                      IconButton(
+                        tooltip: 'View Profile & Documents',
+                        icon: const Icon(Icons.folder_outlined, size: 19),
+                        onPressed: () => StudentDialogs.openStudentDetail(
+                          context: context,
+                          ref: ref,
+                          studentId: '${s['id']}',
+                          programs: _programs,
+                          cohorts: _cohorts,
+                          onChanged: _load,
+                        ),
+                      ),
                       IconButton(
                         tooltip: 'Edit Student Details',
                         icon: const Icon(Icons.edit_outlined, size: 19),

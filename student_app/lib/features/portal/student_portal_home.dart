@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
+import '../../shared/pdf_opener.dart';
 import '../../core/auth/student_auth_provider.dart';
 import '../../core/theme/student_theme_provider.dart';
 import '../../shared/qr_code_widget.dart';
 import '../../shared/student_brand_logo.dart';
+import 'student_profile_screen.dart';
 
 class StudentPortalHome extends ConsumerStatefulWidget {
   const StudentPortalHome({super.key});
@@ -25,9 +26,11 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
   List<Map<String, dynamic>> _invoices = [];
   List<Map<String, dynamic>> _exams = [];
   List<Map<String, dynamic>> _admitCards = [];
+  List<Map<String, dynamic>> _marks = [];
   List<Map<String, dynamic>> _classwork = [];
   List<Map<String, dynamic>> _calendar = [];
   List<Map<String, dynamic>> _notices = [];
+  int _unreadCount = 0;
   String _classworkFilter = 'all';
 
   @override
@@ -74,9 +77,11 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
         _invoices = ((res[3]['invoices'] as List?) ?? []).cast<Map<String, dynamic>>();
         _exams = ((res[4]['exams'] as List?) ?? []).cast<Map<String, dynamic>>();
         _admitCards = ((res[4]['admitCards'] as List?) ?? []).cast<Map<String, dynamic>>();
+        _marks = ((res[4]['marks'] as List?) ?? []).cast<Map<String, dynamic>>();
         _classwork = ((res[5]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
         _calendar = ((res[6]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
         _notices = ((res[7]['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+        _unreadCount = (res[7]['unreadCount'] as num?)?.toInt() ?? 0;
         _loading = false;
       });
     } catch (e) {
@@ -92,7 +97,7 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
   Future<void> _downloadAndShowPdf(String path, String name) async {
     try {
       final bytes = await ref.read(apiClientProvider).downloadBytes(path);
-      await Printing.layoutPdf(onLayout: (_) async => bytes, name: name);
+      await openPdfBytes(bytes, name);
     } catch (e) {
       _snack('Failed to open PDF: $e', isError: true);
     }
@@ -194,95 +199,6 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
     confirmCtrl.dispose();
   }
 
-  Future<void> _openProfileDialog(StudentAuthState auth) async {
-    final stu = (_home['student'] as Map<String, dynamic>?) ?? auth.studentProfile ?? {};
-    final fullName = '${stu['first_name'] ?? auth.user?['fullName'] ?? ''} ${stu['last_name'] ?? ''}'.trim();
-    final userId = '${stu['admission_no'] ?? '-'}';
-    final email = '${stu['email'] ?? auth.user?['email'] ?? '-'}';
-    final phone = '${stu['phone'] ?? '-'}';
-    final className = '${stu['program_name'] ?? '-'}${stu['cohort_name'] != null ? ' • ${stu['cohort_name']}' : ''}';
-    final rollNo = '${stu['roll_no'] ?? '-'}';
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Consumer(
-        builder: (ctx, dialogRef, _) {
-          final mode = dialogRef.watch(studentThemeProvider);
-          final cs = Theme.of(ctx).colorScheme;
-          return AlertDialog(
-            title: Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: cs.primary,
-                  foregroundColor: cs.onPrimary,
-                  child: Text(fullName.isNotEmpty ? fullName[0].toUpperCase() : 'S',
-                      style: const TextStyle(fontWeight: FontWeight.w800)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(fullName.isEmpty ? 'Student' : fullName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      Text('User ID: $userId', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            content: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: const Icon(Icons.email_outlined, size: 18), title: const Text('Email'), subtitle: Text(email)),
-                    ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: const Icon(Icons.school_outlined, size: 18), title: const Text('Class & Section'), subtitle: Text(className)),
-                    ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: const Icon(Icons.numbers, size: 18), title: const Text('Roll No / Phone'), subtitle: Text('$rollNo • $phone')),
-                    const Divider(height: 18),
-                    const Text('Appearance', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                    const SizedBox(height: 8),
-                    SegmentedButton<ThemeMode>(
-                      segments: const [
-                        ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto_outlined, size: 16)),
-                        ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode_outlined, size: 16)),
-                        ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined, size: 16)),
-                      ],
-                      selected: {mode},
-                      onSelectionChanged: (s) => dialogRef.read(studentThemeProvider.notifier).setMode(s.first),
-                    ),
-                    const SizedBox(height: 16),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _openChangePasswordDialog();
-                      },
-                      icon: const Icon(Icons.lock_reset_outlined, size: 18),
-                      label: const Text('Reset Password'),
-                    ),
-                    const SizedBox(height: 8),
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        ref.read(studentAuthProvider.notifier).logout();
-                      },
-                      icon: const Icon(Icons.logout_rounded, size: 18),
-                      label: const Text('Log Out'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
   static const _destinations = [
     NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
     NavigationDestination(icon: Icon(Icons.menu_book_outlined), selectedIcon: Icon(Icons.menu_book), label: 'Homework'),
@@ -295,20 +211,102 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(studentAuthProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 880;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final orientation = MediaQuery.orientationOf(context);
+    final isWide = size.width >= 960 || (orientation == Orientation.landscape && size.width >= 720);
     return Scaffold(
-      appBar: AppBar(
-        leadingWidth: 52,
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 12, top: 8, bottom: 8),
-          child: Center(
-            child: StudentBrandLogo(
-              networkLogoUrl: auth.studentAppLogoUrl,
-              size: 34,
-              borderRadius: 9,
-            ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: Column(
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
+                ),
+                child: Row(
+                  children: [
+                    StudentBrandLogo(networkLogoUrl: auth.studentAppLogoUrl, size: 42, borderRadius: 11),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(auth.studentAppName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                          Text(auth.orgName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                      child: Text('PORTAL', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.7, color: cs.onSurfaceVariant)),
+                    ),
+                    for (int i = 0; i < _destinations.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: ListTile(
+                          dense: true,
+                          selected: _tabIndex == i,
+                          selectedTileColor: cs.primaryContainer.withValues(alpha: 0.55),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          leading: _tabIndex == i ? _destinations[i].selectedIcon : _destinations[i].icon,
+                          title: Text(_destinations[i].label, style: TextStyle(fontWeight: _tabIndex == i ? FontWeight.w700 : FontWeight.w500)),
+                          onTap: () {
+                            Navigator.pop(context);
+                            setState(() => _tabIndex = i);
+                          },
+                        ),
+                      ),
+                    const Divider(height: 20),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      leading: const Icon(Icons.person_outline),
+                      title: const Text('My Profile & Password', style: TextStyle(fontWeight: FontWeight.w600)),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => StudentProfileScreen(home: _home)),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      leading: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                      title: Text(isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'),
+                      onTap: () => ref.read(studentThemeProvider.notifier).setMode(isDark ? ThemeMode.light : ThemeMode.dark),
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      leading: const Icon(Icons.logout_rounded),
+                      title: const Text('Log Out', style: TextStyle(fontWeight: FontWeight.w600)),
+                      onTap: () {
+                        Navigator.pop(context);
+                        ref.read(studentAuthProvider.notifier).logout();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
+      ),
+      appBar: AppBar(
+        titleSpacing: 4,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -317,35 +315,49 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
               '${auth.orgName} • ${auth.studentProfile?['admission_no'] ?? auth.user?['fullName'] ?? ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
             ),
           ],
         ),
         actions: [
           IconButton(
             tooltip: 'Notifications & Broadcasts',
-            onPressed: () => setState(() => _tabIndex = 5),
+            onPressed: () async {
+              setState(() {
+                _tabIndex = 5;
+                _unreadCount = 0;
+              });
+              try {
+                await ref.read(apiClientProvider).post('/student-portal/notices/mark-seen', data: {});
+              } catch (_) {}
+            },
             icon: Badge.count(
-              count: _notices.length,
-              isLabelVisible: _notices.isNotEmpty,
+              count: _unreadCount,
+              isLabelVisible: _unreadCount > 0,
               child: const Icon(Icons.notifications_outlined),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.only(left: 4, right: 10),
             child: InkWell(
               key: const Key('student_profile_button'),
               borderRadius: BorderRadius.circular(999),
-              onTap: () => _openProfileDialog(auth),
-              child: CircleAvatar(
-                radius: 17,
-                backgroundColor: Theme.of(context).colorScheme.primary,
-                foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                child: Text(
-                  (auth.user?['fullName']?.toString() ?? 'S').isNotEmpty
-                      ? (auth.user?['fullName']?.toString() ?? 'S')[0].toUpperCase()
-                      : 'S',
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => StudentProfileScreen(home: _home)),
+              ),
+              child: Tooltip(
+                message: 'My Profile',
+                child: CircleAvatar(
+                  radius: 17,
+                  backgroundColor: cs.primary,
+                  foregroundColor: cs.onPrimary,
+                  child: Text(
+                    (auth.user?['fullName']?.toString() ?? 'S').isNotEmpty
+                        ? (auth.user?['fullName']?.toString() ?? 'S')[0].toUpperCase()
+                        : 'S',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
                 ),
               ),
             ),
@@ -391,14 +403,134 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
           ),
         ],
       ),
-      bottomNavigationBar: isWide
-          ? null
-          : NavigationBar(
-              selectedIndex: _tabIndex,
-              onDestinationSelected: (i) => setState(() => _tabIndex = i),
-              destinations: _destinations,
-            ),
     );
+  }
+
+  Future<void> _deleteClassworkItem(Map<String, dynamic> item) async {
+    final id = '${item['id']}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove from My List?'),
+        content: Text(
+          'Remove "${item['title'] ?? 'this item'}" from your Homework/Notes view?\n\n'
+          'This only hides it from your Student ID — other students and teachers will not be affected.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(apiClientProvider).delete('/student-portal/classwork/$id');
+      if (mounted) {
+        setState(() => _classwork.removeWhere((c) => '${c['id']}' == id));
+        _snack('Removed from your ID only');
+      }
+    } catch (e) {
+      _snack('Failed to remove: $e', isError: true);
+    }
+  }
+
+  Future<void> _clearAllClasswork() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear All Homework & Notes?'),
+        content: const Text(
+          'Remove all currently posted homework, notes, and materials from your Student ID?\n\n'
+          'Other students and your teachers will still keep everything.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Clear My List')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(apiClientProvider).delete('/student-portal/classwork');
+      if (mounted) {
+        setState(() => _classwork = []);
+        _snack('Cleared all homework & notes from your ID only');
+      }
+    } catch (e) {
+      _snack('Failed to clear: $e', isError: true);
+    }
+  }
+
+  Future<void> _openStudentNoticeDetail(Map<String, dynamic> n) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${n['title'] ?? 'Notification'}'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 6,
+                children: [
+                  Chip(visualDensity: VisualDensity.compact, label: Text('${n['priority'] ?? 'normal'}')),
+                  if (n['program_name'] != null)
+                    Chip(visualDensity: VisualDensity.compact, label: Text('${n['program_name']}')),
+                  if (n['target_cohort_name'] != null)
+                    Chip(visualDensity: VisualDensity.compact, label: Text('${n['target_cohort_name']}')),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('${n['body'] ?? ''}', style: const TextStyle(fontSize: 14.5, height: 1.45)),
+              const SizedBox(height: 14),
+              Text(
+                'From: ${n['published_by_name'] ?? 'School'}\nPosted: ${n['created_at'] ?? '-'}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          OutlinedButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _dismissStudentNotice('${n['id']}');
+            },
+            icon: const Icon(Icons.delete_outline, size: 17),
+            label: const Text('Delete'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _dismissStudentNotice(String id) async {
+    try {
+      await ref.read(apiClientProvider).delete('/student-portal/notices/$id/dismiss');
+      if (mounted) {
+        setState(() => _notices.removeWhere((n) => '${n['id']}' == id));
+        _snack('Notification deleted from your inbox');
+      }
+    } catch (e) {
+      _snack('Failed to delete notification: $e', isError: true);
+    }
+  }
+
+  Future<void> _clearAllStudentNotices() async {
+    try {
+      await ref.read(apiClientProvider).delete('/student-portal/notices/dismiss-all');
+      if (mounted) {
+        setState(() {
+          _notices = [];
+          _unreadCount = 0;
+        });
+        _snack('All notifications cleared');
+      }
+    } catch (e) {
+      _snack('Failed to clear notifications: $e', isError: true);
+    }
   }
 
   Widget _buildHomeTab(StudentAuthState auth) {
@@ -524,12 +656,26 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
         Wrap(
           spacing: 8,
           runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            for (final t in ['all', 'homework', 'classwork', 'notes', 'assignment', 'material', 'result'])
-              ChoiceChip(
-                label: Text(t[0].toUpperCase() + t.substring(1)),
-                selected: _classworkFilter == t,
-                onSelected: (_) => setState(() => _classworkFilter = t),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in ['all', 'homework', 'classwork', 'notes', 'assignment', 'material', 'result'])
+                  ChoiceChip(
+                    label: Text(t[0].toUpperCase() + t.substring(1)),
+                    selected: _classworkFilter == t,
+                    onSelected: (_) => setState(() => _classworkFilter = t),
+                  ),
+              ],
+            ),
+            if (_classwork.isNotEmpty)
+              TextButton.icon(
+                onPressed: _clearAllClasswork,
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: const Text('Clear All'),
               ),
           ],
         ),
@@ -559,6 +705,11 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
                       ),
                     if (item['resource_type'] == 'homework' || item['resource_type'] == 'assignment')
                       Checkbox(value: done, onChanged: (_) => _toggleHomeworkDone(item)),
+                    IconButton(
+                      tooltip: 'Remove from My ID Only',
+                      icon: const Icon(Icons.delete_outline, size: 19),
+                      onPressed: () => _deleteClassworkItem(item),
+                    ),
                   ],
                 ),
               ),
@@ -629,33 +780,195 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
   }
 
   Widget _buildExamsTab() {
+    final cs = Theme.of(context).colorScheme;
+    final marksByExam = <String, List<Map<String, dynamic>>>{};
+    for (final m in _marks) {
+      final key = '${m['exam_name'] ?? 'Exam'}';
+      marksByExam.putIfAbsent(key, () => []).add(m);
+    }
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Exams & Admit Cards', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+        const Text('Exam Results & Report Cards', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+        const SizedBox(height: 10),
+        if (marksByExam.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  Icon(Icons.assessment_outlined, color: cs.onSurfaceVariant),
+                  const SizedBox(width: 12),
+                  const Expanded(child: Text('No published results yet. Your marks will appear here once posted by your teacher.')),
+                ],
+              ),
+            ),
+          )
+        else
+          ...marksByExam.entries.map((entry) {
+            final rows = entry.value;
+            double totalObt = 0;
+            double totalMax = 0;
+            bool anyFail = false;
+            for (final r in rows) {
+              final maxM = (r['max_marks'] as num?)?.toDouble() ?? 100;
+              final passM = (r['passing_marks'] as num?)?.toDouble() ?? 33;
+              final absent = (r['is_absent'] ?? 0) == 1;
+              final obt = absent ? 0.0 : ((r['marks_obtained'] as num?)?.toDouble() ?? 0.0);
+              totalObt += obt;
+              totalMax += maxM;
+              if (absent || obt < passM) anyFail = true;
+            }
+            final pct = totalMax > 0 ? (totalObt / totalMax) * 100 : 0.0;
+            final grade = pct >= 90
+                ? 'A+'
+                : pct >= 80
+                    ? 'A'
+                    : pct >= 70
+                        ? 'B+'
+                        : pct >= 60
+                            ? 'B'
+                            : pct >= 50
+                                ? 'C'
+                                : pct >= 33
+                                    ? 'D'
+                                    : 'F';
+            final statusColor = anyFail ? const Color(0xFFDC2626) : const Color(0xFF16A34A);
+
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(entry.key, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Total: ${totalObt.toStringAsFixed(totalObt % 1 == 0 ? 0 : 1)} / ${totalMax.toStringAsFixed(0)}  •  ${pct.toStringAsFixed(1)}%',
+                              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('Grade $grade', style: const TextStyle(fontWeight: FontWeight.w800)),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                anyFail ? 'NEEDS IMPROVEMENT' : 'PASS',
+                                style: TextStyle(color: statusColor, fontWeight: FontWeight.w800, fontSize: 11.5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: (pct / 100).clamp(0.0, 1.0),
+                        minHeight: 7,
+                        backgroundColor: cs.surfaceContainerHighest,
+                        valueColor: AlwaysStoppedAnimation(statusColor),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowHeight: 38,
+                        dataRowMinHeight: 40,
+                        dataRowMaxHeight: 48,
+                        columnSpacing: 18,
+                        columns: const [
+                          DataColumn(label: Text('Subject', style: TextStyle(fontWeight: FontWeight.w700))),
+                          DataColumn(label: Text('Marks', style: TextStyle(fontWeight: FontWeight.w700)), numeric: true),
+                          DataColumn(label: Text('Max', style: TextStyle(fontWeight: FontWeight.w700)), numeric: true),
+                          DataColumn(label: Text('Grade', style: TextStyle(fontWeight: FontWeight.w700))),
+                          DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w700))),
+                        ],
+                        rows: rows.map((r) {
+                          final absent = (r['is_absent'] ?? 0) == 1;
+                          final obt = (r['marks_obtained'] as num?)?.toDouble() ?? 0;
+                          final maxM = (r['max_marks'] as num?)?.toDouble() ?? 100;
+                          final passM = (r['passing_marks'] as num?)?.toDouble() ?? 33;
+                          final passed = !absent && obt >= passM;
+                          return DataRow(cells: [
+                            DataCell(Text('${r['subject_name'] ?? '-'}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                            DataCell(Text(absent ? 'AB' : obt.toStringAsFixed(obt % 1 == 0 ? 0 : 1))),
+                            DataCell(Text(maxM.toStringAsFixed(0))),
+                            DataCell(Text('${r['grade'] ?? (absent ? 'AB' : '-')}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                            DataCell(
+                              Text(
+                                absent ? 'Absent' : (passed ? 'Pass' : 'Fail'),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: passed ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                ),
+                              ),
+                            ),
+                          ]);
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+
+        const SizedBox(height: 18),
+        const Text('Admit Cards', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         const SizedBox(height: 8),
-        if (_admitCards.isNotEmpty) ...[
+        if (_admitCards.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No admit cards issued yet.')))
+        else
           ..._admitCards.map((ac) => Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
-                  title: Text('Admit Card: ${ac['exam_name'] ?? 'Exam'}'),
-                  subtitle: Text('Roll: ${ac['roll_no'] ?? '-'} • Card: ${ac['card_no'] ?? '-'}'),
+                  leading: const Icon(Icons.badge_outlined),
+                  title: Text('${ac['exam_name'] ?? 'Exam'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('Card: ${ac['admit_card_no'] ?? ac['card_no'] ?? '-'}  •  Seat: ${ac['seat_no'] ?? '-'}'),
                   trailing: FilledButton.tonalIcon(
-                    onPressed: () => _downloadAndShowPdf('/exams/admit-cards/${ac['id']}/pdf', 'Admit_Card.pdf'),
-                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                    label: const Text('PDF'),
+                    onPressed: () => _downloadAndShowPdf('/exams/admit-cards/${ac['id']}/pdf', 'Admit_Card_${ac['admit_card_no'] ?? ac['id']}.pdf'),
+                    icon: const Icon(Icons.open_in_new, size: 17),
+                    label: const Text('Open PDF'),
                   ),
                 ),
               )),
-        ],
+
+        const SizedBox(height: 18),
+        const Text('Upcoming Exam Schedule', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        const SizedBox(height: 8),
         if (_exams.isEmpty)
-          const Text('No exams scheduled yet.')
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No exams scheduled yet.')))
         else
           ..._exams.map((ex) => Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
-                  title: Text('${ex['name']}'),
-                  subtitle: Text('${ex['exam_type']} • ${ex['start_date'] ?? '-'}'),
+                  leading: const Icon(Icons.event_note_outlined),
+                  title: Text('${ex['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${ex['exam_type'] ?? 'Exam'}  •  ${ex['start_date'] ?? '-'}'),
                 ),
               )),
       ],
@@ -666,7 +979,17 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Notifications & Broadcasts', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+        Row(
+          children: [
+            const Expanded(child: Text('Notifications & Broadcasts', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+            if (_notices.isNotEmpty)
+              TextButton.icon(
+                onPressed: _clearAllStudentNotices,
+                icon: const Icon(Icons.clear_all, size: 18),
+                label: const Text('Clear All'),
+              ),
+          ],
+        ),
         const SizedBox(height: 8),
         if (_notices.isEmpty)
           const Text('No notifications or broadcasts available.')
@@ -674,10 +997,26 @@ class _StudentPortalHomeState extends ConsumerState<StudentPortalHome> {
           ..._notices.map((n) => Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
+                  onTap: () => _openStudentNoticeDetail(n),
                   leading: const Icon(Icons.notifications_outlined),
                   title: Text('${n['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${n['body']}\n${n['published_by_name'] != null ? 'From: ${n['published_by_name']} • ' : ''}${n['created_at']}'),
-                  trailing: Chip(label: Text('${n['priority'] ?? 'normal'}')),
+                  subtitle: Text(
+                    '${n['body']}\n${n['published_by_name'] != null ? 'From: ${n['published_by_name']} • ' : ''}${n['created_at']}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Wrap(
+                    spacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Chip(visualDensity: VisualDensity.compact, label: Text('${n['priority'] ?? 'normal'}')),
+                      IconButton(
+                        tooltip: 'Delete Notification',
+                        icon: const Icon(Icons.delete_outline, size: 19),
+                        onPressed: () => _dismissStudentNotice('${n['id']}'),
+                      ),
+                    ],
+                  ),
                 ),
               )),
         const SizedBox(height: 16),

@@ -7,7 +7,7 @@ import { requirePermission } from '../middleware/rbac.js';
 import { requireTenant } from '../middleware/tenant.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { formatDualBranding, type OrganizationRow } from '../utils/branding.js';
-import { AppError, ConflictError, NotFoundError } from '../utils/errors.js';
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 import { buildPaginatedResponse, parsePagination } from '../utils/pagination.js';
 import { allowedCohortIds, allowedProgramIds, assertProgramAccess, getUserTeachingScopes } from '../utils/teachingScope.js';
 import { assertOrgScoped, nextSequenceNo, programDisplaySql } from '../utils/validation.js';
@@ -729,14 +729,28 @@ examsRouter.get(
       req.tenantId,
     ]);
     if (!examRow) throw new NotFoundError('Exam not found');
+    const subjectId = typeof req.query.subjectId === 'string' && req.query.subjectId.trim() ? req.query.subjectId.trim() : null;
+    const cohortId = typeof req.query.cohortId === 'string' && req.query.cohortId.trim() ? req.query.cohortId.trim() : null;
+    const params: unknown[] = [req.tenantId, req.params.id];
+    let extraWhere = '';
+    if (subjectId) {
+      params.push(subjectId);
+      extraWhere += ` AND em.subject_id = $${params.length}`;
+    }
+    if (cohortId) {
+      params.push(cohortId);
+      extraWhere += ` AND s.cohort_id = $${params.length}`;
+    }
     const items = await db.query(
-      `SELECT em.*, s.first_name, s.last_name, s.admission_no, s.roll_no, sub.name AS subject_name
+      `SELECT em.*, s.first_name, s.last_name, s.admission_no, s.roll_no, s.cohort_id,
+              c.name AS cohort_name, sub.name AS subject_name, sub.code AS subject_code
        FROM exam_marks em
        JOIN students s ON s.id = em.student_id
+       LEFT JOIN academic_cohorts c ON c.id = s.cohort_id
        JOIN subjects sub ON sub.id = em.subject_id
-       WHERE em.organization_id = $1 AND em.exam_id = $2
+       WHERE em.organization_id = $1 AND em.exam_id = $2${extraWhere}
        ORDER BY COALESCE(s.roll_no, s.admission_no) ASC, sub.name ASC`,
-      [req.tenantId, req.params.id],
+      params,
     );
     res.json({ items });
   }),
@@ -744,9 +758,10 @@ examsRouter.get(
 
 examsRouter.post(
   '/:id/marks',
-  requirePermission('exams.manage', 'academics.manage'),
+  requirePermission('exams.manage', 'academics.manage', 'classwork.manage', 'exams.view'),
   asyncHandler(async (req, res) => {
     const schema = z.object({
+      status: z.enum(['draft', 'published']).default('published'),
       entries: z
         .array(
           z.object({
@@ -758,12 +773,24 @@ examsRouter.post(
             isAbsent: z.boolean().default(false),
             grade: z.string().max(16).optional().nullable(),
             remarks: z.string().max(300).optional().nullable(),
+            status: z.enum(['draft', 'published']).optional(),
           }),
         )
         .min(1)
         .max(1000),
     });
-    const { entries } = schema.parse(req.body);
+    const { entries, status: batchStatus } = schema.parse(req.body);
+    const computeGrade = (obtained: number, maxMarks: number, isAbsent: boolean) => {
+      if (isAbsent) return 'AB';
+      const pct = maxMarks > 0 ? (obtained / maxMarks) * 100 : 0;
+      if (pct >= 90) return 'A+';
+      if (pct >= 80) return 'A';
+      if (pct >= 70) return 'B+';
+      if (pct >= 60) return 'B';
+      if (pct >= 50) return 'C';
+      if (pct >= 33) return 'D';
+      return 'F';
+    };
     const saved = await withTransaction(async (db) => {
       const examRow = await db.queryOne<{ id: string; program_id: string; cohort_id: string | null }>(
         'SELECT id, program_id, cohort_id FROM exams WHERE id = $1 AND organization_id = $2',
@@ -771,15 +798,28 @@ examsRouter.post(
       );
       if (!examRow) throw new NotFoundError('Exam not found');
       const scopeCtx = await getUserTeachingScopes(db, req.tenantId!, req.user!.id, req.user!.role);
-      assertProgramAccess(scopeCtx, examRow.program_id, 'exams', { cohortId: examRow.cohort_id });
+      const isPrivileged = req.user!.role === 'super_admin' || req.user!.role === 'org_admin';
+      if (!isPrivileged && !scopeCtx.isScoped && !req.user!.permissions?.includes('exams.manage') && !req.user!.permissions?.includes('academics.manage')) {
+        throw new ForbiddenError('You do not have permission to post exam results');
+      }
       for (const e of entries) {
+        if (!e.isAbsent && e.marksObtained != null && e.marksObtained > e.maxMarks) {
+          throw new AppError(`Marks obtained (${e.marksObtained}) cannot exceed max marks (${e.maxMarks})`, 400, 'INVALID_MARKS');
+        }
         await assertOrgScoped(db, 'students', e.studentId, req.tenantId!, 'Student');
         await assertOrgScoped(db, 'subjects', e.subjectId, req.tenantId!, 'Subject');
+        assertProgramAccess(scopeCtx, examRow.program_id, 'exams', {
+          cohortId: examRow.cohort_id,
+          subjectId: e.subjectId,
+        });
+        const entryStatus = e.status ?? batchStatus;
+        const obt = e.isAbsent ? null : (e.marksObtained ?? 0);
+        const gradeVal = e.grade?.trim() || computeGrade(obt ?? 0, e.maxMarks, e.isAbsent);
         await db.run(
           `INSERT INTO exam_marks (
              id, organization_id, exam_id, subject_id, student_id, marks_obtained,
-             max_marks, passing_marks, is_absent, grade, remarks, entered_by
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             max_marks, passing_marks, is_absent, grade, remarks, status, entered_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            ON CONFLICT (organization_id, exam_id, subject_id, student_id)
            DO UPDATE SET
              marks_obtained = EXCLUDED.marks_obtained,
@@ -788,6 +828,7 @@ examsRouter.post(
              is_absent = EXCLUDED.is_absent,
              grade = EXCLUDED.grade,
              remarks = EXCLUDED.remarks,
+             status = EXCLUDED.status,
              entered_by = EXCLUDED.entered_by,
              updated_at = TO_CHAR(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
           [
@@ -796,19 +837,20 @@ examsRouter.post(
             req.params.id,
             e.subjectId,
             e.studentId,
-            e.isAbsent ? null : (e.marksObtained ?? 0),
+            obt,
             e.maxMarks,
             e.passingMarks,
             e.isAbsent ? 1 : 0,
-            e.grade?.trim() || null,
+            gradeVal,
             e.remarks?.trim() || null,
+            entryStatus,
             req.user!.id,
           ],
         );
       }
       return entries.length;
     });
-    res.status(201).json({ savedCount: saved });
+    res.status(201).json({ savedCount: saved, status: batchStatus });
   }),
 );
 

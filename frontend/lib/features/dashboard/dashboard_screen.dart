@@ -54,11 +54,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final stuAtt = (kpis['studentAttendanceToday'] as Map<String, dynamic>?) ?? {};
     final empAtt = (kpis['employeeAttendanceToday'] as Map<String, dynamic>?) ?? {};
     final myWorkspace = _data['myWorkspace'] as Map<String, dynamic>?;
-    final showStudents = vis['students'] == true || user?.canViewStudents == true;
-    final showEmployees = vis['employees'] == true || user?.canViewEmployees == true || user?.canViewLeaves == true;
-    final showFees = vis['fees'] == true || user?.canViewFees == true;
-    final showDocs = vis['documents'] == true || user?.canViewDocsDashboard == true;
-    final showAdmissions = vis['admissions'] == true || user?.canViewAdmissions == true || user?.canViewLeads == true;
+    final employeeOnly = _data['employeeOnlyDashboard'] == true || (user != null && !user.isAdmin);
+    final showStudents = !employeeOnly && (vis['students'] == true || user?.canViewStudents == true);
+    final showEmployees = !employeeOnly && (vis['employees'] == true || user?.canViewEmployees == true || user?.canViewLeaves == true);
+    final showFees = !employeeOnly && (vis['fees'] == true || user?.canViewFees == true);
+    final showDocs = !employeeOnly && (vis['documents'] == true || user?.canViewDocsDashboard == true);
+    final showAdmissions = !employeeOnly && (vis['admissions'] == true || user?.canViewAdmissions == true || user?.canViewLeads == true);
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -122,7 +123,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             )
           else ...[
             if (myWorkspace != null) ...[
-              EmployeeWorkspaceCard(workspace: myWorkspace, onRefresh: _load),
+              EmployeeWorkspaceCard(
+                workspace: myWorkspace,
+                onRefresh: _load,
+                showExpandedAttendance: employeeOnly,
+              ),
+              const SizedBox(height: 16),
+            ] else if (employeeOnly) ...[
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: EmptyState(
+                    icon: Icons.badge_outlined,
+                    message: 'Your login is not linked to an employee profile yet. Ask your administrator to link your account for self check-in and personal attendance tracking.',
+                  ),
+                ),
+              ),
               const SizedBox(height: 16),
             ],
             if (showStudents || showEmployees || showFees || showDocs)

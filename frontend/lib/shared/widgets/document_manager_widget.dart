@@ -1,7 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:printing/printing.dart';
+import '../utils/pdf_opener.dart';
 import '../../core/auth/auth_provider.dart';
 import 'ui_kit.dart';
 
@@ -219,7 +219,7 @@ class _DocumentManagerWidgetState extends ConsumerState<DocumentManagerWidget> {
       final mime = doc['mime_type']?.toString() ?? '';
       if (!mounted) return;
       if (mime == 'application/pdf') {
-        await Printing.layoutPdf(onLayout: (_) => bytes);
+        await openPdfBytes(bytes, doc['file_name']?.toString() ?? 'document.pdf');
       } else if (mime.startsWith('image/')) {
         await showDialog<void>(
           context: context,
@@ -242,7 +242,7 @@ class _DocumentManagerWidgetState extends ConsumerState<DocumentManagerWidget> {
           ),
         );
       } else {
-        await Printing.sharePdf(bytes: bytes, filename: doc['file_name']?.toString() ?? 'document');
+        await openPdfBytes(bytes, doc['file_name']?.toString() ?? 'document.pdf');
       }
     } catch (e) {
       if (mounted) showAppSnack(context, e.toString(), isError: true);
